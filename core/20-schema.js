@@ -42,7 +42,7 @@
       prefix: 'evt',
       columns: [
         'id', 'title', 'organizer', 'organization_id', 'date', 'start_time', 'end_date', 'end_time', 'venue', 'city', 'county', 'online_url', 'source_url',
-        'registration_url', 'relevance', 'cost', 'accessibility', 'submitter_name', 'submitter_email', 'manage_token_hash', 'duplicate_of', 'cancelled_reason', 'category', 'published_via'
+        'registration_url', 'relevance', 'cost', 'accessibility', 'submitter_name', 'submitter_email', 'manage_token_hash', 'duplicate_of', 'cancelled_reason', 'category', 'published_via', 'external_id'
       ].concat(EDITORIAL)
     },
     Groups: {
@@ -81,6 +81,11 @@
       columns: ['id', 'received_at', 'record_ref', 'description', 'proposed_changes', 'requester_name', 'requester_email', 'state', 'resolved_by', 'resolved_at', 'steward_note']
     },
     ChangeSets: { prefix: 'chg', columns: ['id', 'created_at', 'title', 'json', 'state', 'preview', 'applied_by', 'applied_at', 'result'] },
+    Sources: {
+      prefix: 'src',
+      columns: ['id', 'name', 'feed_url', 'homepage_url', 'organization_id', 'auto_publish', 'default_category', 'default_county', 'default_city', 'active', 'last_fetched_at', 'last_result', 'notes']
+    },
+    CalendarSync: { key: 'canopy_id', columns: ['canopy_id', 'google_event_id', 'fingerprint', 'synced_at'] },
     Verification: { prefix: 'ver', columns: ['id', 'name_as_heard', 'context', 'source', 'suggested', 'state', 'steward_note'] },
     Audit: { columns: ['at', 'actor', 'action', 'table', 'record_id', 'details'] }
   };
