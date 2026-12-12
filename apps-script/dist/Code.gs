@@ -420,7 +420,7 @@
     Roles: { key: 'role', columns: ['role', 'label', 'person_name', 'email', 'backup_email', 'notes'] },
     Meetings: {
       prefix: 'mtg',
-      columns: ['id', 'date', 'start_time', 'end_time', 'title', 'checkpoint', 'agenda', 'meet_url', 'decision_needed', 'cancelled_reason'].concat(EDITORIAL)
+      columns: ['id', 'date', 'start_time', 'end_time', 'title', 'checkpoint', 'agenda', 'meet_url', 'decision_needed', 'cancelled_reason', 'format', 'location', 'headsup_sent_at', 'reminder_sent_at'].concat(EDITORIAL)
     },
     Recaps: { prefix: 'rcp', columns: ['id', 'meeting_id', 'title', 'summary', 'decisions', 'next_steps'].concat(EDITORIAL) },
     ActionItems: {
@@ -433,7 +433,7 @@
     },
     People: {
       prefix: 'per',
-      columns: ['id', 'display_name', 'private_email', 'email_norm', 'locality', 'public_contact', 'directory_consent', 'contact_publish_consent', 'updates_consent', 'interests', 'accessibility_notes', 'duplicate_of'].concat(EDITORIAL)
+      columns: ['id', 'display_name', 'private_email', 'email_norm', 'locality', 'public_contact', 'directory_consent', 'contact_publish_consent', 'updates_consent', 'interests', 'accessibility_notes', 'duplicate_of', 'trusted_publisher', 'publisher_key_hash'].concat(EDITORIAL)
     },
     Affiliations: {
       prefix: 'aff',
@@ -443,7 +443,7 @@
       prefix: 'evt',
       columns: [
         'id', 'title', 'organizer', 'organization_id', 'date', 'start_time', 'end_date', 'end_time', 'venue', 'city', 'county', 'online_url', 'source_url',
-        'registration_url', 'relevance', 'cost', 'accessibility', 'submitter_name', 'submitter_email', 'manage_token_hash', 'duplicate_of', 'cancelled_reason'
+        'registration_url', 'relevance', 'cost', 'accessibility', 'submitter_name', 'submitter_email', 'manage_token_hash', 'duplicate_of', 'cancelled_reason', 'category', 'published_via', 'external_id'
       ].concat(EDITORIAL)
     },
     Groups: {
@@ -482,6 +482,15 @@
       columns: ['id', 'received_at', 'record_ref', 'description', 'proposed_changes', 'requester_name', 'requester_email', 'state', 'resolved_by', 'resolved_at', 'steward_note']
     },
     ChangeSets: { prefix: 'chg', columns: ['id', 'created_at', 'title', 'json', 'state', 'preview', 'applied_by', 'applied_at', 'result'] },
+    Topics: {
+      prefix: 'top',
+      columns: ['id', 'meeting_id', 'kind', 'title', 'details', 'presenter_display', 'suggested_by', 'suggested_by_email', 'org_display', 'minutes'].concat(EDITORIAL)
+    },
+    Sources: {
+      prefix: 'src',
+      columns: ['id', 'name', 'feed_url', 'homepage_url', 'organization_id', 'auto_publish', 'default_category', 'default_county', 'default_city', 'active', 'last_fetched_at', 'last_result', 'notes']
+    },
+    CalendarSync: { key: 'canopy_id', columns: ['canopy_id', 'google_event_id', 'fingerprint', 'synced_at'] },
     Verification: { prefix: 'ver', columns: ['id', 'name_as_heard', 'context', 'source', 'suggested', 'state', 'steward_note'] },
     Audit: { columns: ['at', 'actor', 'action', 'table', 'record_id', 'details'] }
   };
@@ -489,19 +498,20 @@
   S.order = Object.keys(S.tables);
 
   /** Tables a steward edits that carry editorial status. */
-  S.editorial = ['Meetings', 'Recaps', 'ActionItems', 'Organizations', 'People', 'Affiliations', 'Events', 'Groups', 'Requests', 'Updates'];
+  S.editorial = ['Meetings', 'Recaps', 'ActionItems', 'Organizations', 'People', 'Affiliations', 'Events', 'Groups', 'Requests', 'Updates', 'Topics'];
 
   /** Tables a change set (e.g. from the monthly Claude workflow) may touch. */
-  S.changeSetTables = ['Meetings', 'Recaps', 'ActionItems', 'Organizations', 'Affiliations', 'Events', 'Groups', 'Requests', 'Updates', 'Verification'];
+  S.changeSetTables = ['Meetings', 'Recaps', 'ActionItems', 'Organizations', 'Affiliations', 'Events', 'Groups', 'Requests', 'Updates', 'Topics', 'Verification'];
 
   /** Fields a submitter may propose changing through a correction. */
   S.correctable = {
-    Events: ['title', 'organizer', 'date', 'start_time', 'end_date', 'end_time', 'venue', 'city', 'county', 'online_url', 'source_url', 'registration_url', 'relevance', 'cost', 'accessibility'],
+    Events: ['title', 'organizer', 'date', 'start_time', 'end_date', 'end_time', 'venue', 'city', 'county', 'online_url', 'source_url', 'registration_url', 'relevance', 'cost', 'accessibility', 'category'],
     Organizations: ['name', 'description', 'mission', 'website', 'public_email', 'locality', 'service_area', 'interests', 'offers', 'needs', 'logo_url'],
     People: ['display_name', 'locality', 'public_contact', 'interests'],
     Requests: ['title', 'description', 'next_step', 'contact_public'],
     Groups: ['purpose', 'current_needs', 'time_expectation', 'next_gathering', 'public_contact'],
     Recaps: ['summary', 'decisions', 'next_steps'],
+    Topics: ['title', 'details'],
     ActionItems: ['description', 'owner_display', 'due_date', 'progress', 'next_step']
   };
 
@@ -522,6 +532,7 @@
     ['directory_steward', 'Reviews organization and people listings'],
     ['facilitator', 'Receives monthly updates and prepares the agenda'],
     ['facilitator_backup', 'Backup facilitator'],
+    ['facilitation_team', 'Facilitation team: gets the agenda heads-up before each call (several emails allowed, separated by commas)'],
     ['communications_steward', 'Corrections, recap distribution and reminders'],
     ['exceptions_steward', 'Receives failed-delivery and unassigned-item alerts'],
     ['technical_support', 'Bounded setup and exceptional troubleshooting']
@@ -628,6 +639,13 @@
     return r && U.isEmail(r.email) ? U.normEmail(r.email) : '';
   };
 
+  /** All valid emails for a role; the email cell may hold several, separated by commas. */
+  C.roleEmails = function (store, role) {
+    var r = store.get('Roles', role);
+    if (!r) return [];
+    return U.str(r.email).split(/[,;\s]+/).filter(U.isEmail).map(U.normEmail);
+  };
+
   C.audit = function (store, ctx, actor, action, table, id, details) {
     store.insert('Audit', {
       at: U.nowIso(ctx),
@@ -675,13 +693,13 @@
     ActionItems: ['id', 'meeting_id', 'description', 'owner_display', 'due_date', 'progress', 'next_step', 'group_id'],
     Organizations: ['id', 'name', 'description', 'mission', 'website', 'public_email', 'locality', 'service_area', 'interests', 'offers', 'needs', 'logo_url', 'verification'],
     People: ['id', 'display_name', 'locality', 'interests'],
-    Events: ['id', 'title', 'organizer', 'organization_id', 'date', 'start_time', 'end_date', 'end_time', 'venue', 'city', 'county', 'online_url', 'source_url', 'registration_url', 'relevance', 'cost', 'accessibility'],
+    Events: ['id', 'title', 'organizer', 'organization_id', 'date', 'start_time', 'end_date', 'end_time', 'venue', 'city', 'county', 'online_url', 'source_url', 'registration_url', 'relevance', 'cost', 'accessibility', 'category', 'published_via'],
     Groups: ['id', 'slot', 'label', 'label_note', 'purpose', 'group_status', 'enrollment_mode', 'intake', 'convenor_display', 'public_contact', 'meet_url', 'notes_url', 'next_gathering', 'time_expectation', 'current_needs', 'room_convention'],
     Requests: ['id', 'kind', 'title', 'description', 'owner_display', 'group_id', 'organization_id', 'progress', 'next_step', 'contact_public'],
     Updates: ['id', 'meeting_id', 'display_name', 'org_display', 'update_text', 'upcoming_date', 'ask_offer', 'link']
   };
 
-  C.PUBLIC_SETTINGS = ['SITE_NAME', 'SITE_TAGLINE', 'ORG_FORM_URL', 'SITE_NOTICE', 'CORRECTIONS_EMAIL_PUBLIC', 'SUBMISSIONS_ENABLED', 'PLATFORM_NOTE'];
+  C.PUBLIC_SETTINGS = ['SITE_NAME', 'SITE_TAGLINE', 'ORG_FORM_URL', 'SITE_NOTICE', 'CORRECTIONS_EMAIL_PUBLIC', 'SUBMISSIONS_ENABLED', 'PLATFORM_NOTE', 'CAL_NAME', 'CAL_TAGLINE', 'CAL_OWNER_NOTE', 'CAL_NOTICE', 'CAL_CONTACT_EMAIL', 'SITE_URL', 'CALENDAR_URL', 'CALL_PURPOSE', 'CALL_AUDIENCE', 'CALL_FORMAT', 'COALITION_ABOUT', 'FACILITATION_TEAM_PUBLIC'];
 
   function isPublic(row, showDemo) {
     if (U.str(row.status) !== 'approved') return false;
@@ -747,10 +765,11 @@
         return (r.status === 'approved' || r.status === 'cancelled') && r.visibility !== 'restricted' && (!U.yes(r.demo) || showDemo);
       })
       .map(function (r) {
-        var o = demoFlag(r, pick(r, ['id', 'date', 'start_time', 'end_time', 'title', 'checkpoint', 'agenda']));
+        var o = demoFlag(r, pick(r, ['id', 'date', 'start_time', 'end_time', 'title', 'checkpoint', 'agenda', 'location']));
+        o.format = ['in_person', 'hybrid'].indexOf(U.str(r.format)) >= 0 ? U.str(r.format) : 'online';
         o.cancelled = r.status === 'cancelled';
         o.cancelled_reason = o.cancelled ? U.str(r.cancelled_reason) : '';
-        o.join_url = o.cancelled ? '' : U.safeUrl(r.meet_url) || mainUrl;
+        o.join_url = o.cancelled || o.format === 'in_person' ? '' : U.safeUrl(r.meet_url) || mainUrl;
         o.start_iso = T.localToIso(r.date, r.start_time);
         o.end_iso = T.localToIso(r.date, r.end_time);
         o.zone = T.zoneLabel(r.date, r.start_time);
@@ -808,6 +827,9 @@
         o.owner_display = o.owner_display || 'Not yet assigned';
         return o;
       }),
+      topics: rows('Topics').map(function (r) {
+        return demoFlag(r, pick(r, ['id', 'meeting_id', 'kind', 'title', 'details', 'presenter_display', 'org_display', 'minutes']));
+      }),
       updates: rows('Updates')
         .filter(function (r) {
           return U.yes(r.publish_consent);
@@ -825,7 +847,8 @@
   };
 
   /** Public iCalendar feed: approved, public Canopy meetings and community events only. */
-  C.buildPublicIcs = function (store, ctx, which) {
+  C.buildPublicIcs = function (store, ctx, which, filters) {
+    filters = filters || {};
     var snap = C.buildPublicSnapshot(store, ctx);
     var items = [];
     if (which !== 'events') {
@@ -836,7 +859,8 @@
           start: m.start_time,
           end: m.end_time,
           title: (m.cancelled ? 'CANCELLED: ' : '') + (m.title || 'Canopy monthly call'),
-          description: (m.join_url ? 'Join: ' + m.join_url + '\n' : 'Join link: coming soon\n') + (m.agenda || ''),
+          description: (m.format === 'in_person' ? 'In person' + (m.location ? ': ' + m.location : ' (location to be confirmed)') + '\n' : m.join_url ? 'Join: ' + m.join_url + '\n' : 'Join link: coming soon\n') + (m.agenda || ''),
+          location: m.format === 'in_person' ? m.location || 'Location to be confirmed' : m.format === 'hybrid' ? (m.location ? m.location + ' + Google Meet' : 'Google Meet') : 'Google Meet',
           url: m.join_url,
           cancelled: m.cancelled
         });
@@ -844,6 +868,8 @@
     }
     if (which !== 'meetings') {
       snap.events.forEach(function (e) {
+        if (filters.county && (filters.county === 'Online' ? !e.is_online : e.county !== filters.county)) return;
+        if (filters.category && e.category !== filters.category) return;
         items.push({
           uid: e.id,
           date: e.date,
@@ -857,7 +883,7 @@
         });
       });
     }
-    return T.buildIcs(items, 'Canopy — DeKalb County sustainability', snap.generated_at);
+    return T.buildIcs(items, U.str(snap.settings.CAL_NAME) || 'DeKalb County, Illinois Community Sustainability Calendar', snap.generated_at);
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
@@ -874,12 +900,13 @@
     (snapObj.people || []).forEach(function (p) { (U.str(p.public_contact).match(/[^\s<>()]+@[^\s<>()]+/g) || []).forEach(function (e) { allowed[e.toLowerCase()] = 1; }); });
     (snapObj.groups || []).forEach(function (g) { (U.str(g.public_contact).match(/[^\s<>()]+@[^\s<>()]+/g) || []).forEach(function (e) { allowed[e.toLowerCase()] = 1; }); });
     var secrets = [];
-    store.list('People').forEach(function (p) { secrets.push(p.private_email, p.email_norm, p.accessibility_notes); });
+    store.list('People').forEach(function (p) { secrets.push(p.private_email, p.email_norm, p.accessibility_notes, p.publisher_key_hash); });
     store.list('Events').forEach(function (e) { secrets.push(e.submitter_email, e.manage_token_hash); });
     store.list('Groups').forEach(function (g) { secrets.push(g.contact_email, g.backup_email); });
     store.list('Roles').forEach(function (r) { secrets.push(r.email, r.backup_email); });
     store.list('Memberships').forEach(function (m) { secrets.push(m.withdraw_token_hash, m.respond_token_hash, m.note); });
     store.list('Corrections').forEach(function (c) { secrets.push(c.requester_email); });
+    store.list('Topics').forEach(function (t) { secrets.push(t.suggested_by_email); });
     var leaks = [];
     secrets.forEach(function (s) {
       s = U.str(s);
@@ -1045,8 +1072,12 @@
     contact_publish: 'Publish the public contact I provided (never my private email unless I typed it there).'
   };
 
-  var COUNTIES = ['DeKalb', 'Kane', 'Kendall', 'LaSalle', 'Lee', 'Ogle', 'Boone', 'Winnebago', 'Online', 'Regional / multiple'];
+  // DeKalb first, then northern Illinois counties (alphabetical), then online/regional.
+  var COUNTIES = ['DeKalb', 'Boone', 'Bureau', 'Carroll', 'Cook', 'DuPage', 'Grundy', 'Henry', 'Jo Daviess', 'Kane', 'Kankakee', 'Kendall', 'Lake', 'LaSalle', 'Lee',
+    'Livingston', 'Marshall', 'McHenry', 'Ogle', 'Putnam', 'Stephenson', 'Whiteside', 'Will', 'Winnebago', 'Online', 'Regional / multiple'];
   C.COUNTIES = COUNTIES;
+  C.CATEGORIES = ['Energy & climate', 'Food & gardening', 'Native plants & nature', 'Repair & reuse', 'Waste & recycling', 'Water', 'Transportation',
+    'Learning & civic life', 'Volunteering & cleanups', 'Family & youth', 'Arts & community', 'Other'];
 
   function fail(errors, message) {
     return { ok: false, code: 'validation', errors: errors, message: message || 'Please check the highlighted fields.' };
@@ -1338,6 +1369,7 @@
     if (U.str(p.venue) && !U.str(p.city)) errors.city = 'Which city or town?';
     if (COUNTIES.indexOf(U.str(p.county)) < 0) errors.county = 'Choose a county (or Online).';
     if (!U.str(p.relevance)) errors.relevance = 'One sentence on how it connects to sustainability or resilience.';
+    if (p.category && C.CATEGORIES.indexOf(U.str(p.category)) < 0) errors.category = 'Choose a topic from the list.';
     if (p.source_url && !U.isHttpUrl(p.source_url)) errors.source_url = 'Links must start with https://';
     if (p.registration_url && !U.isHttpUrl(p.registration_url)) errors.registration_url = 'Links must start with https://';
     if (!U.str(p.submitter_name)) errors.submitter_name = 'Your name is required.';
@@ -1355,6 +1387,9 @@
     })[0];
     var token = U.newToken(ctx);
     var org = C.findOrgByName(store, p.organizer);
+    var publisher = C.findPublisher(store, p.publisher_key);
+    var keyRejected = !!U.str(p.publisher_key) && !publisher;
+    var trusted = !!publisher && !dup;
     var ev = store.insert('Events', {
       id: U.makeId('evt', ctx),
       title: U.clip(p.title, 160),
@@ -1377,16 +1412,26 @@
       submitter_email: U.normEmail(p.submitter_email),
       manage_token_hash: U.tokenHash(token),
       duplicate_of: dup ? dup.id : '',
-      status: 'pending',
+      category: C.CATEGORIES.indexOf(U.str(p.category)) >= 0 ? U.str(p.category) : 'Other',
+      published_via: trusted ? 'trusted publisher' : 'review',
+      status: trusted ? 'approved' : 'pending',
+      approved_by: trusted ? 'trusted publisher: ' + publisher.display_name : '',
+      approved_at: trusted ? U.nowIso(ctx) : '',
       visibility: 'public',
-      verification: 'self_reported',
+      verification: trusted ? 'verified' : 'self_reported',
       source_ref: sub.id,
       created_at: U.nowIso(ctx),
       updated_at: U.nowIso(ctx)
     });
+    if (trusted) C.audit(store, ctx, 'trusted publisher: ' + publisher.display_name, 'status:→approved', 'Events', ev.id, 'published directly');
     var manage = siteLink(settings, 'manage?t=' + token);
     var steward = C.roleEmail(store, 'events_steward');
-    if (steward) {
+    if (steward && trusted) {
+      C.queueNotification(store, ctx, {
+        kind: 'event_published', to: steward, subject: '[Calendar] Published by a trusted publisher: ' + ev.title, related: 'Events:' + ev.id, dedupe_key: 'review:' + ev.id,
+        body: publisher.display_name + ' published this event directly (trusted publisher).\n\n' + ev.title + '\n' + T.formatLongDate(ev.date) + ' ' + T.formatTime(ev.start_time) + '\nSource: ' + (ev.source_url || 'none given') + '\n\nNo action needed. To take it down: Events tab → select the row → Canopy → Unpublish.'
+      });
+    } else if (steward) {
       C.queueNotification(store, ctx, {
         kind: 'event_review', to: steward, subject: '[Canopy] Event to review: ' + ev.title, related: 'Events:' + ev.id, dedupe_key: 'review:' + ev.id,
         body: 'A community-calendar event is waiting for review' + (dup ? ' (possible duplicate of ' + dup.id + ')' : '') + '.\n\n' + ev.title + '\n' + T.formatLongDate(ev.date) + ' ' + T.formatTime(ev.start_time) + '\nOrganizer: ' + ev.organizer + '\nRelevance: ' + ev.relevance + '\nSource: ' + (ev.source_url || 'none given') + '\n\nApprove it in the Canopy Admin sheet → Events tab (select the row → Canopy menu → Approve).'
@@ -1394,13 +1439,16 @@
     }
     C.queueNotification(store, ctx, {
       kind: 'acknowledgement', to: p.submitter_email, subject: '[Canopy] Event received: ' + ev.title, related: 'Events:' + ev.id, dedupe_key: 'ack:' + ev.id,
-      body: 'Thanks — your event “' + ev.title + '” was received and is waiting for a steward to review it. It is not on the public calendar yet.\n\n' +
+      body: (trusted ? 'Thanks — your event “' + ev.title + '” is published on the calendar now.\n\n' : 'Thanks — your event “' + ev.title + '” was received and is waiting for a steward to review it. It is not on the public calendar yet.\n\n') +
         (steward ? '' : 'Note: no calendar steward is assigned yet, so review may take until the next monthly call.\n\n') +
         'To correct or cancel this event later, use this private link: ' + manage
     });
+    if (trusted) {
+      return { ok: true, status: 'published', reference: ev.id, refs: ['Events:' + ev.id], message: 'Published! Your event is on the calendar now. We emailed you a private link to correct or cancel it.' };
+    }
     return {
       ok: true, status: 'pending_review', reference: ev.id, refs: ['Events:' + ev.id],
-      message: 'Thanks! Your event was received and is pending review — it is not public yet.' + (steward ? ' A calendar steward has been notified.' : ' No calendar steward is assigned yet, so review may wait until the next monthly call.') + ' We emailed you a private link to correct or cancel it.'
+      message: (keyRejected ? 'Your publishing link wasn’t recognized, so this event will be reviewed first. ' : dup && publisher ? 'An event with this title and date already exists, so a steward will check it first. ' : '') + 'Thanks! Your event was received and is pending review — it is not public yet.' + (steward ? ' A calendar steward has been notified.' : ' No calendar steward is assigned yet, so review may wait until the next monthly call.') + ' We emailed you a private link to correct or cancel it.'
     };
   };
 
@@ -1504,6 +1552,44 @@
       body: 'Thanks — your update was received for the ' + (meeting ? T.formatLongDate(meeting.date) : 'next') + ' call. ' + (U.yes(p.consent_publish) ? 'It may appear in the public recap after review.' : 'You asked us not to publish it; it will be shared with the facilitator only.')
     });
     return { ok: true, status: 'received', reference: up.id, refs: ['Updates:' + up.id, 'People:' + person.id], message: 'Thanks! Your update was received for the next call' + (fac ? ' and sent to the facilitator.' : '. No facilitator is assigned yet; it will be reviewed when the agenda is prepared.') };
+  };
+
+  C.TOPIC_KINDS = [['focus', 'Focus topic for strategy (15–20 min)'], ['update', 'Update on a retreat goal or working group'], ['ask', 'An ask: help, connections or ideas'], ['announcement', 'Quick announcement or event (end of call)']];
+
+  /** Anyone suggests something for the next call's agenda; the facilitation team queues it. */
+  handlers.topic = function (store, ctx, p, sub, settings) {
+    var errors = {};
+    var kinds = C.TOPIC_KINDS.map(function (k) { return k[0]; });
+    if (!U.str(p.title)) errors.title = 'What would you like to bring?';
+    if (kinds.indexOf(U.str(p.kind)) < 0) errors.kind = 'Choose what kind of item this is.';
+    if (!U.str(p.name)) errors.name = 'Your name is required.';
+    if (!U.isEmail(p.email)) errors.email = 'An email so the facilitators can follow up (kept private).';
+    if (Object.keys(errors).length) return fail(errors);
+    var meeting = C.nextMeeting(store, ctx);
+    var t = store.insert('Topics', {
+      id: U.makeId('top', ctx), meeting_id: meeting ? meeting.id : '', kind: U.str(p.kind), title: U.clip(p.title, 200), details: U.clip(p.details, 1500),
+      presenter_display: U.yes(p.will_present) ? U.clip(p.name, 120) : '', suggested_by: U.clip(p.name, 120), suggested_by_email: U.normEmail(p.email), org_display: U.clip(p.org_name, 160),
+      minutes: /^\d{1,2}$/.test(U.str(p.minutes)) ? U.str(p.minutes) : '', status: 'pending', visibility: 'public', verification: 'self_reported', source_ref: sub.id,
+      created_at: U.nowIso(ctx), updated_at: U.nowIso(ctx)
+    });
+    var team = C.roleEmails(store, 'facilitation_team');
+    if (!team.length && C.roleEmail(store, 'facilitator')) team = [C.roleEmail(store, 'facilitator')];
+    var when = meeting ? T.formatLongDate(meeting.date) : 'the next call';
+    team.forEach(function (to) {
+      C.queueNotification(store, ctx, {
+        kind: 'topic_suggested', to: to, subject: '[Canopy] Agenda suggestion for ' + when + ': ' + U.clip(t.title, 80), related: 'Topics:' + t.id, dedupe_key: 'topic:' + t.id + ':' + to,
+        body: 'Kind: ' + t.kind + '\nTitle: ' + t.title + (t.details ? '\nDetails: ' + t.details : '') + '\nFrom: ' + t.suggested_by + (t.org_display ? ' (' + t.org_display + ')' : '') + (t.presenter_display ? '\nThey can present it.' : '') +
+          '\n\nTo put it on deck: Canopy Admin → Topics tab → select the row → Canopy → Approve. Approved topics show on the site and in the pre-call email.'
+      });
+    });
+    C.queueNotification(store, ctx, {
+      kind: 'acknowledgement', to: p.email, subject: '[Canopy] Agenda suggestion received', related: 'Topics:' + t.id, dedupe_key: 'ack:' + t.id,
+      body: 'Thanks — your suggestion “' + t.title + '” was received for ' + when + '. The facilitation team shapes each agenda and will let you know if it fits this month or a later one.'
+    });
+    return {
+      ok: true, status: 'pending_review', reference: t.id, refs: ['Topics:' + t.id],
+      message: 'Thanks! Your suggestion was sent to the facilitation team for ' + when + '. They shape each agenda and will follow up' + (team.length ? '.' : ' once the team is listed in the system.')
+    };
   };
 
   /** A collaborator proposes a progress update on a published action item (no Sheet access needed). */
@@ -1778,6 +1864,47 @@
     return { changed: true, state: state };
   };
 
+  /* -------- trusted calendar publishers -------- */
+
+  C.calendarUrl = function (store) {
+    var s = C.settings(store);
+    var url = U.str(s.CALENDAR_URL) || (U.str(s.SITE_URL) ? U.str(s.SITE_URL).replace(/\/$/, '') + '/calendar/' : '');
+    return url || '[CALENDAR_URL not configured]';
+  };
+
+  /** A trusted publisher is a People row with trusted_publisher = yes and a matching key. */
+  C.findPublisher = function (store, key) {
+    if (!key || String(key).length < 20) return null;
+    var h = U.tokenHash(key);
+    return store.list('People').filter(function (p) {
+      return p.publisher_key_hash === h && U.yes(p.trusted_publisher) && ['archived', 'unpublished', 'cancelled'].indexOf(p.status) < 0;
+    })[0] || null;
+  };
+
+  /** Create (or replace) a person's personal publishing link. Returns the link once; only its hash is stored. */
+  C.createPublisherKey = function (store, ctx, actor, personId) {
+    var p = store.get('People', personId);
+    if (!p) throw new Error('Select a row in the People tab.');
+    var key = U.newToken(ctx);
+    store.update('People', personId, { trusted_publisher: 'yes', publisher_key_hash: U.tokenHash(key), updated_at: U.nowIso(ctx), updated_by: actor });
+    var link = C.calendarUrl(store) + '#/submit?key=' + key;
+    C.audit(store, ctx, actor, 'publisher_key_created', 'People', personId, 'previous link (if any) no longer works');
+    if (U.isEmail(p.private_email)) {
+      var cal = C.settings(store).CAL_NAME || 'community calendar';
+      C.queueNotification(store, ctx, {
+        kind: 'publisher_link', to: p.private_email, subject: 'Your publishing link for the ' + cal, related: 'People:' + personId, dedupe_key: 'publisher:' + personId + ':' + U.nowIso(ctx),
+        body: 'Hi ' + (U.str(p.display_name).split(/\s+/)[0] || 'there') + ',\n\nYou can now publish events straight to the ' + cal + ' without waiting for review. Use this personal link to submit events:\n\n' + link +
+          '\n\nPlease keep it to yourself — anyone with the link can publish. If it is ever shared by mistake, ask a steward for a new one (the old one stops working).'
+      });
+    }
+    return { link: link, person: p.display_name };
+  };
+
+  C.revokePublisher = function (store, ctx, actor, personId) {
+    store.update('People', personId, { trusted_publisher: 'no', publisher_key_hash: '', updated_at: U.nowIso(ctx), updated_by: actor });
+    C.audit(store, ctx, actor, 'publisher_revoked', 'People', personId, '');
+  };
+
   /* -------- private links (token holders only; no account) -------- */
 
   function findByToken(store, table, field, token) {
@@ -2008,6 +2135,215 @@
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
+// ---- core/85-reminders.js ----
+/*
+ * Pre-call rhythm (the "Tuesday email" model agreed on Dec 12, 2026):
+ *   - HEADSUP_DAYS_BEFORE (default 7): the facilitation team gets an auto-drafted agenda,
+ *     the topics people suggested, and what still needs a decision.
+ *   - REMINDER_DAYS_BEFORE (default 4, the Tuesday before a Saturday call): the reminder
+ *     email to the coalition — when/where, the agenda, open retreat goals and action
+ *     items, and how to add a topic. REMINDER_MODE:
+ *       draft (default) → saved as a Gmail draft in the Canopy account for one-click send
+ *       send            → sent automatically (only when LIVE_SENDING = yes)
+ *       off             → nothing
+ * Each meeting row records when its heads-up and reminder were handled, so nothing repeats.
+ */
+(function (root) {
+  var C = (root.Canopy = root.Canopy || {});
+  var U = C.util;
+  var T = C.time;
+
+  C.DEFAULT_AGENDA_TEMPLATE = [
+    '1. Welcome and roll call: who’s here (5 min)',
+    '2. Retreat goals check-in: updates, and where we’re playing defense or offense (15 min)',
+    '3. Focus topic: {focus} (20 min)',
+    '4. Working groups: report-backs, asks and who’s plugging in (10 min)',
+    '5. Announcements and events (5 min){announcements}',
+    '6. Owners, next steps and what goes on the next agenda (5 min)'
+  ].join('\n');
+
+  C.daysUntil = function (meeting, now) {
+    var today = T.parseDate(T.todayChicago(now));
+    var d = T.parseDate(meeting.date);
+    if (!today || !d) return null;
+    return Math.round((Date.UTC(d.y, d.m - 1, d.d) - Date.UTC(today.y, today.m - 1, today.d)) / 86400000);
+  };
+
+  function siteBase(settings) {
+    return U.str(settings.SITE_URL).replace(/#.*$/, '').replace(/\/$/, '');
+  }
+
+  function topicsFor(store, meeting, statuses) {
+    return store.list('Topics').filter(function (t) {
+      return t.meeting_id === meeting.id && statuses.indexOf(t.status) >= 0;
+    });
+  }
+
+  /** The meeting's own agenda if a steward wrote one; otherwise a draft from the template and approved topics. */
+  C.agendaFor = function (store, meeting) {
+    if (U.str(meeting.agenda)) return { text: U.str(meeting.agenda), drafted: false };
+    var settings = C.settings(store);
+    var approved = topicsFor(store, meeting, ['approved']);
+    var focus = approved.filter(function (t) { return t.kind === 'focus'; });
+    var ann = approved.filter(function (t) { return t.kind === 'announcement'; });
+    var focusText = focus.length
+      ? focus.map(function (t) { return t.title + (t.presenter_display ? ' (' + t.presenter_display + ')' : ''); }).join('; ')
+      : U.str(meeting.checkpoint) ? U.str(meeting.checkpoint) + ' (to be confirmed)' : 'to be confirmed';
+    var annText = ann.length ? '\n   ' + ann.map(function (t) { return '• ' + t.title + (t.org_display ? ' (' + t.org_display + ')' : ''); }).join('\n   ') : '';
+    var tpl = U.str(settings.AGENDA_TEMPLATE) || C.DEFAULT_AGENDA_TEMPLATE;
+    return { text: tpl.replace('{focus}', focusText).replace('{announcements}', annText), drafted: true };
+  };
+
+  function whereText(store, meeting) {
+    var settings = C.settings(store);
+    var fmt = U.str(meeting.format) || 'online';
+    var join = U.safeUrl(meeting.meet_url) || U.safeUrl(settings.MAIN_MEET_URL);
+    if (fmt === 'in_person') return 'In person: ' + (U.str(meeting.location) || 'location to be confirmed');
+    if (fmt === 'hybrid') return 'In person: ' + (U.str(meeting.location) || 'location to be confirmed') + '\nOr join online: ' + (join || 'link coming soon');
+    return 'Join on Google Meet: ' + (join || 'link coming soon');
+  }
+
+  function openItems(store) {
+    var meetings = {};
+    store.list('Meetings').forEach(function (m) { meetings[m.id] = m; });
+    return store.list('ActionItems').filter(function (a) {
+      return a.status === 'approved' && ['done', 'dropped'].indexOf(a.progress) < 0;
+    }).map(function (a) {
+      var m = meetings[a.meeting_id];
+      return { a: a, from: m ? (m.title || 'Call') + ', ' + T.formatShortDate(m.date) : '' };
+    });
+  }
+
+  /** The coalition reminder email. */
+  C.buildReminder = function (store, ctx, meeting) {
+    var settings = C.settings(store);
+    var base = siteBase(settings) || '[SITE_URL not configured]';
+    var agenda = C.agendaFor(store, meeting);
+    var items = openItems(store);
+    var asks = topicsFor(store, meeting, ['approved']).filter(function (t) { return t.kind === 'ask'; });
+    var lines = [
+      'Hi everyone,', '',
+      'Canopy meets ' + T.formatLongDate(meeting.date) + ', ' + T.formatTime(meeting.start_time) + '–' + T.formatTime(meeting.end_time) + ' Central Time.',
+      whereText(store, meeting), '',
+      (agenda.drafted ? 'Proposed agenda:' : 'Agenda:'), agenda.text, ''
+    ];
+    if (asks.length) {
+      lines.push('Asks people are bringing:');
+      asks.forEach(function (t) { lines.push('• ' + t.title + (t.suggested_by ? ' (' + t.suggested_by + ')' : '')); });
+      lines.push('');
+    }
+    if (items.length) {
+      lines.push('Retreat goals and action items still open. Come ready with a quick update, or post one beforehand:');
+      items.slice(0, 15).forEach(function (x) {
+        lines.push('• ' + x.a.description + ' (owner: ' + (x.a.owner_display || 'not yet assigned') + '; ' + (x.a.progress || 'open').replace('_', ' ') + ')');
+      });
+      if (items.length > 15) lines.push('• …and ' + (items.length - 15) + ' more on the site');
+      lines.push('Post an update: ' + base + '/#/collaborate', '');
+    }
+    lines.push(
+      'Want something on the agenda? Suggest it here: ' + base + '/#/forms/topic',
+      'Can’t make it? Send a written update: ' + base + '/#/forms/update',
+      'Running notes and past recaps: ' + base + '/#/meetings/' + meeting.id, '',
+      'See you there,', U.str(settings.FACILITATION_TEAM_PUBLIC) ? 'The Canopy facilitation team (' + U.str(settings.FACILITATION_TEAM_PUBLIC) + ')' : 'The Canopy facilitation team'
+    );
+    var to = U.str(settings.REMINDER_TO).split(/[,;\s]+/).filter(U.isEmail);
+    var bcc = [];
+    if (U.yes(settings.REMINDER_INCLUDE_SUBSCRIBERS)) {
+      bcc = store.list('People').filter(function (p) {
+        return U.yes(p.updates_consent) && U.isEmail(p.private_email) && ['archived', 'cancelled'].indexOf(p.status) < 0 && !p.duplicate_of;
+      }).map(function (p) { return U.normEmail(p.private_email); }).filter(function (e) { return to.indexOf(e) < 0; });
+    }
+    var label = U.str(meeting.format) === 'in_person' ? 'in person' : '';
+    return {
+      to: to, bcc: bcc,
+      subject: 'Canopy ' + (label ? label + ' ' : '') + 'this ' + T.formatLongDate(meeting.date).split(',')[0] + ': ' + T.formatShortDate(meeting.date).replace(/^\w+, /, '') + ', ' + T.formatTime(meeting.start_time),
+      body: lines.join('\n'),
+      agenda_drafted: agenda.drafted
+    };
+  };
+
+  /** The facilitation team's heads-up a week out. */
+  C.buildHeadsUp = function (store, ctx, meeting) {
+    var settings = C.settings(store);
+    var agenda = C.agendaFor(store, meeting);
+    var pending = topicsFor(store, meeting, ['pending']);
+    var approved = topicsFor(store, meeting, ['approved']);
+    var days = C.daysUntil(meeting, ctx.now());
+    var mode = U.str(settings.REMINDER_MODE) || 'draft';
+    var remDays = +settings.REMINDER_DAYS_BEFORE || 4;
+    var lines = [
+      'Canopy meets in ' + days + ' day' + (days === 1 ? '' : 's') + ': ' + T.formatLongDate(meeting.date) + ', ' + T.formatTime(meeting.start_time) + '.',
+      whereText(store, meeting), '',
+      agenda.drafted ? 'Auto-drafted agenda (nobody has written one yet):' : 'Agenda in the Sheet:', agenda.text, ''
+    ];
+    lines.push('Topic suggestions waiting for you (' + pending.length + '):');
+    if (pending.length) pending.forEach(function (t) { lines.push('• [' + t.kind + '] ' + t.title + ' (' + t.suggested_by + ')'); });
+    else lines.push('• none');
+    lines.push('', 'Already on deck (' + approved.length + '):');
+    if (approved.length) approved.forEach(function (t) { lines.push('• [' + t.kind + '] ' + t.title); });
+    else lines.push('• none');
+    lines.push('',
+      'To finish the agenda: Canopy Admin → Topics tab (approve what fits) and the Meetings tab → ' + meeting.id + ' → agenda cell (edit or paste).',
+      'Want to cue someone up? Ask them now so they can prepare.', '',
+      mode === 'off' ? 'The coalition reminder email is switched off (Settings → REMINDER_MODE).' :
+        'The coalition reminder ' + (mode === 'send' && U.yes(settings.LIVE_SENDING) ? 'goes out automatically' : 'will be saved as a Gmail draft in the Canopy account, ready for one of you to review and send,') + ' ' + remDays + ' days before the call.'
+    );
+    return { subject: '[Canopy] Agenda heads-up for ' + T.formatLongDate(meeting.date), body: lines.join('\n') };
+  };
+
+  C.upcomingCall = function (store, ctx) {
+    var now = ctx.now().getTime();
+    return store.list('Meetings').filter(function (m) {
+      var end = T.localToDate(m.date, m.end_time || '23:59');
+      return m.status === 'approved' && end && end.getTime() >= now;
+    }).sort(function (a, b) { return a.date < b.date ? -1 : 1; })[0] || null;
+  };
+
+  /**
+   * Run once a day. adapter: { draft({to,bcc,subject,body}), send({to,bcc,subject,body}) }
+   * Returns a list of what happened (for logs and tests).
+   */
+  C.runReminders = function (store, ctx, adapter) {
+    var settings = C.settings(store);
+    var out = [];
+    var m = C.upcomingCall(store, ctx);
+    if (!m) return out;
+    var days = C.daysUntil(m, ctx.now());
+    if (days === null || days < 1) return out;
+    var headsDays = +settings.HEADSUP_DAYS_BEFORE || 7;
+    var remDays = +settings.REMINDER_DAYS_BEFORE || 4;
+    var mode = U.str(settings.REMINDER_MODE) || 'draft';
+    var stamp = U.nowIso(ctx);
+
+    if (days <= headsDays && !U.str(m.headsup_sent_at)) {
+      var team = C.roleEmails(store, 'facilitation_team');
+      if (!team.length && C.roleEmail(store, 'facilitator')) team = [C.roleEmail(store, 'facilitator')];
+      var hu = C.buildHeadsUp(store, ctx, m);
+      team.forEach(function (to) {
+        C.queueNotification(store, ctx, { kind: 'agenda_headsup', to: to, subject: hu.subject, body: hu.body, related: 'Meetings:' + m.id, dedupe_key: 'headsup:' + m.id + ':' + to });
+      });
+      store.update('Meetings', m.id, { headsup_sent_at: team.length ? stamp : stamp + ' (no facilitation team listed)' });
+      out.push({ type: 'headsup', meeting: m.id, recipients: team.length });
+    }
+
+    if (mode !== 'off' && days <= remDays && !U.str(m.reminder_sent_at)) {
+      var msg = C.buildReminder(store, ctx, m);
+      var canSend = mode === 'send' && U.yes(settings.LIVE_SENDING) && (msg.to.length || msg.bcc.length);
+      try {
+        if (canSend) adapter.send(msg);
+        else adapter.draft(msg);
+        store.update('Meetings', m.id, { reminder_sent_at: stamp + (canSend ? ' (sent)' : ' (draft saved)') });
+        out.push({ type: 'reminder', meeting: m.id, how: canSend ? 'sent' : 'draft', to: msg.to.length, bcc: msg.bcc.length });
+      } catch (e) {
+        var exc = C.roleEmail(store, 'exceptions_steward');
+        if (exc) C.queueNotification(store, ctx, { kind: 'escalation', to: exc, subject: '[Canopy] Reminder email could not be prepared', body: 'Error: ' + (e && e.message) + '\nMeeting: ' + m.id, related: 'Meetings:' + m.id, dedupe_key: 'remerr:' + m.id + ':' + stamp.slice(0, 10) });
+        out.push({ type: 'reminder', meeting: m.id, error: String(e && e.message) });
+      }
+    }
+    return out;
+  };
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
 // ---- core/90-api.js ----
 /*
  * API surface shared by the Apps Script web app, the local server and the in-browser demo.
@@ -2028,7 +2364,7 @@
     params = params || {};
     var action = U.str(params.action) || 'public';
     if (action === 'public') return { type: 'json', body: C.buildPublicSnapshot(store, ctx) };
-    if (action === 'ics') return { type: 'ics', body: C.buildPublicIcs(store, ctx, U.str(params.which)) };
+    if (action === 'ics') return { type: 'ics', body: C.buildPublicIcs(store, ctx, U.str(params.which), { county: U.str(params.county), category: U.str(params.category) }) };
     if (action === 'token') return { type: 'json', body: C.tokenInfo(store, ctx, U.str(params.kind), U.str(params.t)) };
     if (action === 'health') {
       var s = C.settings(store);
@@ -2139,6 +2475,23 @@
     ['SITE_NOTICE', 'Prototype — content is draft until coalition stewards approve it.', 'Banner text on every page. Empty = no banner.'],
     ['CORRECTIONS_EMAIL_PUBLIC', '', 'Optional public email for corrections, shown in the footer.'],
     ['PLATFORM_NOTE', 'Canopy is coalition-led. DeCarbon DeKalb provides the Google Meet platform and shared technical infrastructure; it does not own, lead or govern Canopy. Candidate-support organizing happens elsewhere, outside this site and its rooms.', 'Shown in the footer.'],
+    ['CAL_NAME', 'DeKalb County, Illinois Community Sustainability Calendar', 'Name of the DeCarbon DeKalb community calendar.'],
+    ['CAL_TAGLINE', 'Community sustainability events across DeKalb County and northern Illinois.', 'Calendar tagline.'],
+    ['CAL_OWNER_NOTE', 'Anyone can submit an event. Trusted community groups publish directly; everything else is reviewed first. Questions or a problem with a listing? Use “Report a problem” below.', 'Shown in the calendar footer.'],
+    ['CAL_NOTICE', '', 'Optional banner on the calendar page.'],
+    ['CAL_CONTACT_EMAIL', 'canopy@decarbondekalb.com', 'Public email for calendar questions and problems (e.g. a shared DeCarbon inbox). Shown in the calendar footer.'],
+    ['CALENDAR_URL', '', 'Public calendar address, e.g. https://canopy.decarbondekalb.com/calendar/ (defaults to SITE_URL + /calendar/).'],
+    ['CALL_PURPOSE', 'The second-Saturday call is where Canopy’s leaders coordinate and strategize: a quick roll call on the goals from the October retreat, one focus topic, working-group report-backs, and announcements at the end. The work itself happens in working groups, which report back.', 'Shown on the site: what the monthly call is for.'],
+    ['CALL_AUDIENCE', 'Leaders of organizations working toward a more sustainable DeKalb County, Illinois, and people stepping into leadership — including those who weren’t at the October retreat.', 'Shown on the site: who the call is for.'],
+    ['CALL_FORMAT', 'Welcome and roll call · Retreat goals check-in (where are we playing defense, where offense?) · One focus topic · Working groups · Announcements and events · Owners and next steps. An email with the agenda goes out a few days before each call.', 'Shown on the site: how each call runs.'],
+    ['COALITION_ABOUT', 'Canopy is a coalition, and it is people first. It grew out of the October 2026 DeKalb Sustainability Alliance policy retreat. It is organic but intentional: no dues, bylaws or officers, a small facilitation team that can rotate, and one simple shared tool so nobody drowns in admin. Members carry what they learn back to their own organizations.', 'Shown on the How Canopy works page.'],
+    ['FACILITATION_TEAM_PUBLIC', '', 'Optional: first names of the facilitation team, shown on the site and in reminder emails (e.g. "Amy, Ava, Kendra and Megan").'],
+    ['REMINDER_MODE', 'draft', 'draft = save the pre-call email as a Gmail draft for review (default); send = send automatically (needs LIVE_SENDING yes); off = nothing.'],
+    ['REMINDER_DAYS_BEFORE', '4', 'Days before each call to prepare the coalition reminder (4 = the Tuesday before a Saturday).'],
+    ['HEADSUP_DAYS_BEFORE', '7', 'Days before each call to send the facilitation team its agenda heads-up.'],
+    ['REMINDER_TO', '', 'Who the reminder goes to: one or more addresses separated by commas (for example a Google Group or the coalition list).'],
+    ['REMINDER_INCLUDE_SUBSCRIBERS', 'no', 'yes = also BCC everyone in People who opted in to Canopy updates.'],
+    ['AGENDA_TEMPLATE', '', 'Optional custom agenda template. Use {focus} and {announcements} as placeholders. Empty = the standard Canopy format.'],
     ['BACKUP_FOLDER_ID', '', 'Drive folder for weekly backups (created automatically on first backup).'],
     ['BACKUP_KEEP', '26', 'How many weekly backups to keep.']
   ];
@@ -2334,7 +2687,7 @@
     ];
     evs.forEach(function (e) {
       if (store.get('Events', e[0])) return;
-      store.insert('Events', base(ctx, { id: e[0], title: e[1], organizer: e[2], date: e[3], start_time: e[4], end_time: e[5], venue: e[6], city: e[7], county: e[8], online_url: e[9], relevance: e[10], cost: e[11], accessibility: e[12], source_url: 'https://example.org/event', submitter_name: 'Demo submitter', submitter_email: 'submitter.private@example.org', demo: 'yes', verification: 'verified' }));
+      store.insert('Events', base(ctx, { category: e[0] === 'evt-demo-2' ? 'Native plants & nature' : e[0] === 'evt-demo-3' ? 'Volunteering & cleanups' : 'Repair & reuse', id: e[0], title: e[1], organizer: e[2], date: e[3], start_time: e[4], end_time: e[5], venue: e[6], city: e[7], county: e[8], online_url: e[9], relevance: e[10], cost: e[11], accessibility: e[12], source_url: 'https://example.org/event', submitter_name: 'Demo submitter', submitter_email: 'submitter.private@example.org', demo: 'yes', verification: 'verified' }));
       C.approve(store, ctx, actor, 'Events', e[0]);
     });
     C.cancel(store, ctx, actor, 'Events', 'evt-demo-4', 'Organizer unavailable (DEMO)');
@@ -2603,6 +2956,34 @@ function canopyProcessOutbox() {
   }
 }
 
+function canopyReminderAdapter_() {
+  return {
+    draft: function (m) {
+      GmailApp.createDraft(m.to.join(','), m.subject, m.body, { bcc: m.bcc.join(','), name: 'Canopy' });
+    },
+    send: function (m) {
+      var opts = { to: m.to.join(','), subject: m.subject, body: m.body, name: 'Canopy' };
+      if (m.bcc.length) opts.bcc = m.bcc.join(',');
+      var s = Canopy.settings(new SheetStore());
+      if (Canopy.util.isEmail(s.REPLY_TO)) opts.replyTo = s.REPLY_TO;
+      MailApp.sendEmail(opts);
+    }
+  };
+}
+
+/** Daily: agenda heads-up to the facilitation team, then the coalition reminder (draft or send). */
+function canopyDailyTasks() {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(25000)) return;
+  try {
+    var store = new SheetStore();
+    Canopy.runReminders(store, canopyCtx_(), canopyReminderAdapter_());
+    Canopy.processOutbox(store, canopyCtx_(), canopyMailer_(), {});
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function canopyWeeklyBackup() {
   canopyExportBackup_(false);
 }
@@ -2677,11 +3058,15 @@ function onOpen() {
     .addSeparator()
     .addItem('Apply selected correction', 'canopyMenuApplyCorrection')
     .addItem('Resolve selected membership request…', 'canopyMenuResolveMembership')
+    .addItem('Calendar: create publishing link for selected person', 'canopyMenuPublisherKey')
+    .addItem('Calendar: revoke publishing for selected person', 'canopyMenuRevokePublisher')
     .addSeparator()
     .addItem('Preview selected change set', 'canopyMenuPreviewChangeSet')
     .addItem('Apply selected change set', 'canopyMenuApplyChangeSet')
     .addSeparator()
     .addItem('Review queue (what needs a person)', 'canopyMenuReviewQueue')
+    .addItem('Preview next pre-call email', 'canopyMenuPreviewReminder')
+    .addItem('Prepare pre-call email now (draft)', 'canopyMenuDraftReminder')
     .addItem('Send queued notifications now', 'canopyMenuProcessOutbox')
     .addItem('Retry failed notifications', 'canopyMenuRetryFailed')
     .addItem('Refresh public site now', 'canopyMenuRefresh')
@@ -2782,6 +3167,23 @@ function canopyMenuResolveMembership() {
   }
 }
 
+function canopyMenuPublisherKey() {
+  var ui = SpreadsheetApp.getUi();
+  try {
+    var sel = canopySelected_();
+    if (sel.table !== 'People') throw new Error('Select a person in the People tab (add a row for them first if needed: display_name and private_email).');
+    var store = new SheetStore();
+    var res = Canopy.createPublisherKey(store, canopyCtx_(), canopyActor_(), sel.ids[0]);
+    Canopy.processOutbox(store, canopyCtx_(), canopyMailer_(), {});
+    ui.alert('Publishing link for ' + res.person + ' (copy it now — it is not stored and cannot be shown again):\n\n' + res.link + '\n\nIt was also emailed to them if live sending is on. Any previous link for this person no longer works.');
+  } catch (err) {
+    ui.alert('Not created: ' + err.message);
+  }
+}
+function canopyMenuRevokePublisher() {
+  canopyBulk_(Canopy.revokePublisher, 'Publishing revoked');
+}
+
 function canopyChangeSetSelected_() {
   var sel = canopySelected_();
   if (sel.table !== 'ChangeSets') throw new Error('Select a row in the ChangeSets tab.');
@@ -2831,6 +3233,23 @@ function canopyMenuReviewQueue() {
   sec('Next call missing a link', q.upcomingWithoutLink);
   SpreadsheetApp.getUi().alert(parts.join('\n\n'));
 }
+function canopyMenuPreviewReminder() {
+  var store = new SheetStore();
+  var m = Canopy.upcomingCall(store, canopyCtx_());
+  if (!m) return SpreadsheetApp.getUi().alert('No upcoming approved call.');
+  var msg = Canopy.buildReminder(store, canopyCtx_(), m);
+  SpreadsheetApp.getUi().alert('To: ' + (msg.to.join(', ') || '(REMINDER_TO is empty)') + (msg.bcc.length ? '\nBCC: ' + msg.bcc.length + ' subscribers' : '') + '\nSubject: ' + msg.subject + '\n\n' + msg.body.slice(0, 1700));
+}
+function canopyMenuDraftReminder() {
+  var ui = SpreadsheetApp.getUi();
+  var store = new SheetStore();
+  var m = Canopy.upcomingCall(store, canopyCtx_());
+  if (!m) return ui.alert('No upcoming approved call.');
+  canopyReminderAdapter_().draft(Canopy.buildReminder(store, canopyCtx_(), m));
+  store.update('Meetings', m.id, { reminder_sent_at: new Date().toISOString() + ' (draft saved by hand)' });
+  ui.alert('Saved as a draft in the Canopy account’s Gmail (Drafts). Review it there and press Send.');
+}
+
 function canopyMenuProcessOutbox() {
   var r = Canopy.processOutbox(new SheetStore(), canopyCtx_(), canopyMailer_(), {});
   SpreadsheetApp.getUi().alert('Notifications: ' + JSON.stringify(r));
@@ -2905,10 +3324,13 @@ var CANOPY_DROPDOWNS = {
   progress: ['open', 'in_progress', 'done', 'dropped', 'closed'],
   state: ['interested', 'acknowledged', 'active', 'waitlisted', 'declined', 'withdrawn', 'open', 'resolved', 'pending', 'previewed', 'applied', 'invalid', 'rejected'],
   directory_consent: ['yes', 'no'],
+  trusted_publisher: ['yes', 'no'],
+  category: Canopy.CATEGORIES,
   contact_publish_consent: ['yes', 'no'],
   updates_consent: ['yes', 'no'],
   publish_consent: ['yes', 'no'],
-  kind: ['offer', 'need', 'collaboration']
+  kind: ['offer', 'need', 'collaboration', 'focus', 'update', 'ask', 'announcement'],
+  format: ['online', 'in_person', 'hybrid']
 };
 
 function canopySetup() {
@@ -2931,7 +3353,7 @@ function canopySetup() {
     Object.keys(CANOPY_DROPDOWNS).forEach(function (col) {
       var c = header.indexOf(col);
       if (c < 0) return;
-      if (col === 'kind' && table !== 'Requests') return;
+      if (col === 'kind' && table !== 'Requests' && table !== 'Topics') return;
       var rule = SpreadsheetApp.newDataValidation().requireValueInList(CANOPY_DROPDOWNS[col], true).setAllowInvalid(true).build();
       sh.getRange(2, c + 1, Math.max(sh.getMaxRows() - 1, 1), 1).setDataValidation(rule);
     });
@@ -2957,9 +3379,10 @@ function canopyInstallTriggers() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   ScriptApp.newTrigger('canopyProcessOutbox').timeBased().everyMinutes(15).create();
   ScriptApp.newTrigger('canopyWeeklyBackup').timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(3).create();
+  ScriptApp.newTrigger('canopyDailyTasks').timeBased().everyDays(1).atHour(8).create();
   ScriptApp.newTrigger('canopyHandleEdit').forSpreadsheet(ss).onEdit().create();
   try {
-    SpreadsheetApp.getUi().alert('Triggers installed: notifications every 15 minutes, weekly backup (Monday 3 a.m.), edit stamping.');
+    SpreadsheetApp.getUi().alert('Triggers installed: notifications every 15 minutes, daily pre-call tasks (8 a.m.), weekly backup (Monday 3 a.m.), edit stamping.');
   } catch (e) {}
 }
 

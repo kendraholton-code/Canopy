@@ -60,11 +60,12 @@ function makeEnv() {
   };
   let active = null;
   const sent = [];
+  const drafts = [];
   const alerts = [];
   const cache = new Map();
   const triggers = [];
   const files = [];
-  const builder = (fn) => { const b = { getHandlerFunction: () => fn, timeBased: () => b, everyMinutes: () => b, onWeekDay: () => b, atHour: () => b, forSpreadsheet: () => b, onEdit: () => b, forForm: () => b, onFormSubmit: () => b, create: () => { triggers.push(b); return b; } }; return b; };
+  const builder = (fn) => { const b = { getHandlerFunction: () => fn, timeBased: () => b, everyMinutes: () => b, everyDays: () => b, onWeekDay: () => b, atHour: () => b, forSpreadsheet: () => b, onEdit: () => b, forForm: () => b, onFormSubmit: () => b, create: () => { triggers.push(b); return b; } }; return b; };
   const env = {
     SpreadsheetApp: {
       getActiveSpreadsheet: () => ss,
@@ -79,6 +80,7 @@ function makeEnv() {
       ProtectionType: { SHEET: 'SHEET' }
     },
     MailApp: { sendEmail: (o) => sent.push(o), getRemainingDailyQuota: () => 100 },
+    GmailApp: { createDraft: (to, subject, body, opts) => drafts.push({ to, subject, body, opts }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, waitLock: () => {}, releaseLock: () => {} }) },
     CacheService: { getScriptCache: () => ({ get: (k) => (cache.has(k) ? cache.get(k) : null), getAll: (ks) => Object.fromEntries(ks.filter((k) => cache.has(k)).map((k) => [k, cache.get(k)])), putAll: (o) => Object.entries(o).forEach(([k, v]) => cache.set(k, v)), remove: (k) => cache.delete(k) }) },
     ContentService: { MimeType: { JSON: 'json', ICAL: 'ical' }, createTextOutput: (t) => ({ text: t, setMimeType(m) { this.mime = m; return this; } }) },
@@ -93,7 +95,7 @@ function makeEnv() {
   const code = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'dist', 'Code.gs'), 'utf8');
   vm.runInContext(code, context, { filename: 'Code.gs' });
   return {
-    g: context, sheets, sent, alerts, cache, triggers, files,
+    g: context, sheets, sent, drafts, alerts, cache, triggers, files,
     select: (table, row) => { active = sheets[table]; active._active = active.getRange(row, 1, 1, 1); },
     rowOf: (table, id) => sheets[table].cells.findIndex((r) => r[0] === id) + 1
   };
