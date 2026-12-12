@@ -51,6 +51,18 @@ All of the items below are covered by 39 engine and Apps Script tests and 7 brow
 - Tested: 42 engine and Apps Script tests, plus 10 browser tests at phone size.
 - **Phase 2 (not built yet):** copying approved events into a public Google Calendar. **Phase 3:** importing partner calendar feeds.
 
+## 2027 set-up (built December 12)
+
+- **Meetings:** meetings can be in person or hybrid, with a location.
+- **Purpose text:** what Canopy is, who the call is for and how it runs are edited in Settings, and shown on a new "How Canopy works" page.
+- **Agenda topics:** anyone can suggest one. The facilitation team is notified, and approved topics appear "on deck" on the site.
+- **Before each call:**
+  - 7 days before, the facilitation team gets an agenda heads-up;
+  - 4 days before, the coalition reminder is saved as a Gmail draft (or sent automatically when allowed);
+  - each happens once per meeting.
+- **Action items:** open items, including the retreat goals, are grouped by the meeting they came from.
+- **Tests:** 48 engine and Apps Script tests, and 11 browser tests.
+
 ## Simulated or demo only
 
 - **No real email has been sent.** Every notification in testing was `simulated`, or went to a mocked MailApp.

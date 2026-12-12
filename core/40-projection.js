@@ -34,7 +34,7 @@
     Updates: ['id', 'meeting_id', 'display_name', 'org_display', 'update_text', 'upcoming_date', 'ask_offer', 'link']
   };
 
-  C.PUBLIC_SETTINGS = ['SITE_NAME', 'SITE_TAGLINE', 'ORG_FORM_URL', 'SITE_NOTICE', 'CORRECTIONS_EMAIL_PUBLIC', 'SUBMISSIONS_ENABLED', 'PLATFORM_NOTE', 'CAL_NAME', 'CAL_TAGLINE', 'CAL_OWNER_NOTE', 'CAL_NOTICE', 'CAL_CONTACT_EMAIL', 'SITE_URL', 'CALENDAR_URL'];
+  C.PUBLIC_SETTINGS = ['SITE_NAME', 'SITE_TAGLINE', 'ORG_FORM_URL', 'SITE_NOTICE', 'CORRECTIONS_EMAIL_PUBLIC', 'SUBMISSIONS_ENABLED', 'PLATFORM_NOTE', 'CAL_NAME', 'CAL_TAGLINE', 'CAL_OWNER_NOTE', 'CAL_NOTICE', 'CAL_CONTACT_EMAIL', 'SITE_URL', 'CALENDAR_URL', 'CALL_PURPOSE', 'CALL_AUDIENCE', 'CALL_FORMAT', 'COALITION_ABOUT', 'FACILITATION_TEAM_PUBLIC'];
 
   function isPublic(row, showDemo) {
     if (U.str(row.status) !== 'approved') return false;
@@ -100,10 +100,11 @@
         return (r.status === 'approved' || r.status === 'cancelled') && r.visibility !== 'restricted' && (!U.yes(r.demo) || showDemo);
       })
       .map(function (r) {
-        var o = demoFlag(r, pick(r, ['id', 'date', 'start_time', 'end_time', 'title', 'checkpoint', 'agenda']));
+        var o = demoFlag(r, pick(r, ['id', 'date', 'start_time', 'end_time', 'title', 'checkpoint', 'agenda', 'location']));
+        o.format = ['in_person', 'hybrid'].indexOf(U.str(r.format)) >= 0 ? U.str(r.format) : 'online';
         o.cancelled = r.status === 'cancelled';
         o.cancelled_reason = o.cancelled ? U.str(r.cancelled_reason) : '';
-        o.join_url = o.cancelled ? '' : U.safeUrl(r.meet_url) || mainUrl;
+        o.join_url = o.cancelled || o.format === 'in_person' ? '' : U.safeUrl(r.meet_url) || mainUrl;
         o.start_iso = T.localToIso(r.date, r.start_time);
         o.end_iso = T.localToIso(r.date, r.end_time);
         o.zone = T.zoneLabel(r.date, r.start_time);
@@ -161,6 +162,9 @@
         o.owner_display = o.owner_display || 'Not yet assigned';
         return o;
       }),
+      topics: rows('Topics').map(function (r) {
+        return demoFlag(r, pick(r, ['id', 'meeting_id', 'kind', 'title', 'details', 'presenter_display', 'org_display', 'minutes']));
+      }),
       updates: rows('Updates')
         .filter(function (r) {
           return U.yes(r.publish_consent);
@@ -190,7 +194,8 @@
           start: m.start_time,
           end: m.end_time,
           title: (m.cancelled ? 'CANCELLED: ' : '') + (m.title || 'Canopy monthly call'),
-          description: (m.join_url ? 'Join: ' + m.join_url + '\n' : 'Join link: coming soon\n') + (m.agenda || ''),
+          description: (m.format === 'in_person' ? 'In person' + (m.location ? ': ' + m.location : ' (location to be confirmed)') + '\n' : m.join_url ? 'Join: ' + m.join_url + '\n' : 'Join link: coming soon\n') + (m.agenda || ''),
+          location: m.format === 'in_person' ? m.location || 'Location to be confirmed' : m.format === 'hybrid' ? (m.location ? m.location + ' + Google Meet' : 'Google Meet') : 'Google Meet',
           url: m.join_url,
           cancelled: m.cancelled
         });
@@ -236,6 +241,7 @@
     store.list('Roles').forEach(function (r) { secrets.push(r.email, r.backup_email); });
     store.list('Memberships').forEach(function (m) { secrets.push(m.withdraw_token_hash, m.respond_token_hash, m.note); });
     store.list('Corrections').forEach(function (c) { secrets.push(c.requester_email); });
+    store.list('Topics').forEach(function (t) { secrets.push(t.suggested_by_email); });
     var leaks = [];
     secrets.forEach(function (s) {
       s = U.str(s);

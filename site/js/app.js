@@ -54,13 +54,22 @@
   function setTitle(t) {
     document.title = (t ? t + ' — ' : '') + 'Canopy';
   }
+  function placeLine(m) {
+    if (m.format === 'in_person') return 'In person · ' + (m.location || 'location to be confirmed');
+    if (m.format === 'hybrid') return 'In person' + (m.location ? ' at ' + m.location : '') + ' and on Google Meet';
+    return 'Google Meet';
+  }
+  function meetingLocation(m) {
+    return m.format === 'in_person' ? (m.location || 'Location to be confirmed') : m.format === 'hybrid' ? (m.location ? m.location + ' + Google Meet' : 'Google Meet') : 'Google Meet';
+  }
   function joinButton(m, big) {
     if (m.cancelled) return '<span class="unavailable">Cancelled' + (m.cancelled_reason ? ': ' + h(m.cancelled_reason) : '') + '</span>';
+    if (m.format === 'in_person') return '<span class="unavailable" role="note">In person: ' + h(m.location || 'location to be confirmed') + '</span>';
     if (m.join_url) return '<a class="btn' + (big ? '' : ' small') + '" href="' + h(m.join_url) + '" rel="noopener">Join the ' + h(T.formatShortDate(m.date)) + ' call on Google Meet</a>';
     return '<span class="unavailable" role="note">Join link coming soon</span>';
   }
   function calendarButtons(item, kind) {
-    var gc = T.googleCalendarLink({ title: item.title || 'Canopy monthly call', date: item.date, start: item.start_time, end: item.end_time || item.start_time, end_date: item.end_date, description: kind === 'meeting' ? (item.join_url ? 'Join: ' + item.join_url : 'Join link: see the Canopy site') : item.relevance, location: kind === 'meeting' ? 'Google Meet' : [item.venue, item.city].filter(Boolean).join(', ') });
+    var gc = T.googleCalendarLink({ title: item.title || 'Canopy monthly call', date: item.date, start: item.start_time, end: item.end_time || item.start_time, end_date: item.end_date, description: kind === 'meeting' ? (item.join_url ? 'Join: ' + item.join_url : 'Join link: see the Canopy site') : item.relevance, location: kind === 'meeting' ? meetingLocation(item) : [item.venue, item.city].filter(Boolean).join(', ') });
     return '<button type="button" class="secondary small" data-ics="' + h(item.id) + '" data-kind="' + kind + '">Download calendar file (.ics) for ' + h(T.formatShortDate(item.date)) + '</button> ' +
       '<a class="btn secondary small" href="' + h(gc) + '" rel="noopener" target="_blank">Add to Google Calendar<span class="hp"> (opens in a new tab)</span></a>';
   }
@@ -68,7 +77,7 @@
     var list = kind === 'meeting' ? snap.meetings : snap.events;
     var it = list.filter(function (x) { return x.id === id; })[0];
     if (!it) return;
-    var ics = T.buildIcs([{ uid: it.id, date: it.date, start: it.start_time, end: it.end_time || it.start_time, end_date: it.end_date, title: it.title || 'Canopy monthly call', description: kind === 'meeting' ? (it.join_url ? 'Join: ' + it.join_url : 'Join link: see the Canopy site') : it.relevance, location: kind === 'meeting' ? 'Google Meet' : [it.venue, it.city].filter(Boolean).join(', '), url: kind === 'meeting' ? it.join_url : it.source_url }], 'Canopy');
+    var ics = T.buildIcs([{ uid: it.id, date: it.date, start: it.start_time, end: it.end_time || it.start_time, end_date: it.end_date, title: it.title || 'Canopy monthly call', description: kind === 'meeting' ? (it.join_url ? 'Join: ' + it.join_url : 'Join link: see the Canopy site') : it.relevance, location: kind === 'meeting' ? meetingLocation(it) : [it.venue, it.city].filter(Boolean).join(', '), url: kind === 'meeting' ? it.join_url : it.source_url }], 'Canopy');
     var blob = new Blob([ics], { type: 'text/calendar' });
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -78,6 +87,8 @@
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
 
+  var TOPIC_LABEL = { focus: 'Focus topic', update: 'Update', ask: 'Ask', announcement: 'Announcement' };
+
   /* ---------------- views ---------------- */
   var views = {};
 
@@ -85,16 +96,21 @@
     setTitle('Next call');
     var m = nextMeeting();
     var later = upcomingMeetings().filter(function (x) { return x !== m; }).slice(0, 3);
-    var out = '<h1>Next Canopy call</h1>';
+    var out = '<h1>' + (m && m.format === 'in_person' ? 'Next Canopy gathering' : 'Next Canopy call') + '</h1>';
+    var S = snap.settings || {};
+    var deck = m ? (snap.topics || []).filter(function (t) { return t.meeting_id === m.id; }) : [];
     if (!m) {
       out += '<div class="card hero"><p><strong>No upcoming call has been published yet.</strong></p><p class="muted">Monthly calls are planned for the second Saturday of each month, 10–11 a.m. Central Time, on Google Meet. Dates appear here once a coalition steward confirms them.</p></div>';
     } else {
-      out += '<section class="card hero" aria-labelledby="next-h"><h2 id="next-h" class="date-big">' + when(m.date, m.start_time, m.end_time) + demoBadge(m) + '</h2>' +
-        '<p class="meta">Google Meet · ' + h(m.zone) + '</p>' +
+      out += '<section class="card hero" aria-labelledby="next-h">' + (m.title && !/monthly call/i.test(m.title) ? '<p class="meta" style="font-weight:700">' + h(m.title) + '</p>' : '') + '<h2 id="next-h" class="date-big">' + when(m.date, m.start_time, m.end_time) + demoBadge(m) + '</h2>' +
+        '<p class="meta">' + h(placeLine(m)) + ' · ' + h(m.zone) + '</p>' +
         '<div class="row">' + joinButton(m, true) + '</div>' +
         '<div class="row" style="margin-top:8px">' + calendarButtons(m, 'meeting') + '</div>' +
-        '<h3 style="margin-top:14px">What the call is for</h3><p>A one-hour coordination meeting for people working toward a more sustainable DeKalb County: share updates, upcoming dates and asks/offers, spot overlaps, and find collaborators. Project details move to working groups.</p>' +
+        '<h3 style="margin-top:14px">What the call is for</h3><p>' + h(S.CALL_PURPOSE || 'A one-hour coordination meeting for people working toward a more sustainable DeKalb County. Project details move to working groups.') + '</p>' +
+        (S.CALL_AUDIENCE ? '<p class="small"><strong>Who it’s for:</strong> ' + h(S.CALL_AUDIENCE) + '</p>' : '') +
         (m.agenda ? '<h3>Agenda</h3><pre class="text">' + h(m.agenda) + '</pre>' : m.checkpoint ? '<h3>Possible focus <span class="badge warn">not a fixed agenda</span></h3><p>' + h(m.checkpoint) + '</p>' : '') +
+        (deck.length ? '<h3>On deck</h3><ul class="plain">' + deck.map(function (t) { return '<li><span class="badge">' + h(TOPIC_LABEL[t.kind] || t.kind) + '</span> ' + h(t.title) + (t.presenter_display ? ' <span class="muted small">· ' + h(t.presenter_display) + '</span>' : '') + '</li>'; }).join('') + '</ul>' : '') +
+        '<p class="row"><a class="btn secondary small" href="#/forms/topic">Suggest an agenda topic</a> <a class="btn secondary small" href="#/how-it-works">How Canopy works</a></p>' +
         '<p><a href="#/forms/update">Can’t attend? Send a written update</a> · <a href="#/forms/correction?help=1">Need help joining or an access accommodation?</a></p></section>';
     }
     if (later.length) {
@@ -157,7 +173,7 @@
     var acts = (snap.action_items || []).filter(function (a) { return a.meeting_id === m.id; });
     var ups = (snap.updates || []).filter(function (u) { return u.meeting_id === m.id; });
     var isUpcoming = new Date(m.end_iso).getTime() >= nowMs();
-    var out = '<p><a href="#/meetings">← All meetings</a></p><h1>' + h(m.title) + ' — ' + h(T.formatLongDate(m.date)) + demoBadge(m) + '</h1><p class="meta">' + when(m.date, m.start_time, m.end_time) + ' · Google Meet</p>';
+    var out = '<p><a href="#/meetings">← All meetings</a></p><h1>' + h(m.title) + ' — ' + h(T.formatLongDate(m.date)) + demoBadge(m) + '</h1><p class="meta">' + when(m.date, m.start_time, m.end_time) + ' · ' + h(placeLine(m)) + '</p>';
     if (isUpcoming) out += '<div class="row">' + joinButton(m, true) + '</div><div class="row" style="margin-top:8px">' + (m.cancelled ? '' : calendarButtons(m, 'meeting')) + '</div>';
     if (m.agenda) out += '<h2>Agenda</h2><pre class="text">' + h(m.agenda) + '</pre>';
     else if (m.checkpoint) out += '<h2>Possible focus</h2><p>' + h(m.checkpoint) + ' <span class="badge warn">optional checkpoint, not an adopted agenda</span></p>';
@@ -344,9 +360,15 @@
       ['', 'offer', 'need', 'collaboration'].map(function (k) { return '<a class="btn small' + (k === kind ? '' : ' secondary') + '" href="#/collaborate' + (k ? '?kind=' + k : '') + '"' + (k === kind ? ' aria-current="true"' : '') + '>' + (k ? label[k] + 's' : 'All') + '</a>'; }).join('') + '</p>';
     var openItems = (snap.action_items || []).filter(function (a) { return a.progress !== 'done' && a.progress !== 'dropped'; });
     if (openItems.length && !kind) {
-      out += '<h2>Open action items</h2><p class="muted">From the monthly calls. Working on one? Post an update — no account needed.</p><ul class="plain">' + openItems.map(function (a) {
-        return '<li><strong>' + h(a.description) + '</strong>' + demoBadge(a) + '<br><span class="meta">Owner: ' + h(a.owner_display) + ' · Status: ' + h((a.progress || 'open').replace('_', ' ')) + '</span>' + (a.next_step ? '<br><span class="small">Next step: ' + h(a.next_step) + '</span>' : '') + '<br><a class="small" href="#/forms/item?id=' + encodeURIComponent(a.id) + '">Post an update on this item</a></li>';
-      }).join('') + '</ul><h2>Offers, needs and collaborations</h2>';
+      var byMeeting = {}, order = [];
+      openItems.forEach(function (a) { if (!byMeeting[a.meeting_id]) { byMeeting[a.meeting_id] = []; order.push(a.meeting_id); } byMeeting[a.meeting_id].push(a); });
+      order.sort(function (x, y) { return x < y ? -1 : 1; });
+      out += '<h2>Retreat goals and open action items</h2><p class="muted">Working on one? Post an update — no account needed. These are the roll call at each monthly call.</p>' + order.map(function (mid) {
+        var mt = (snap.meetings || []).filter(function (x) { return x.id === mid; })[0];
+        return '<h3 style="margin-top:18px">' + h(mt ? (mt.title || 'Call') + ' · ' + T.formatShortDate(mt.date) + ', ' + mt.date.slice(0, 4) : 'Other') + '</h3><ul class="plain">' + byMeeting[mid].map(function (a) {
+          return '<li><strong>' + h(a.description) + '</strong>' + demoBadge(a) + '<br><span class="meta">Owner: ' + h(a.owner_display) + ' · Status: ' + h((a.progress || 'open').replace('_', ' ')) + '</span>' + (a.next_step ? '<br><span class="small">Next step: ' + h(a.next_step) + '</span>' : '') + '<br><a class="small" href="#/forms/item?id=' + encodeURIComponent(a.id) + '">Post an update on this item</a></li>';
+        }).join('') + '</ul>';
+      }).join('') + '<h2>Offers, needs and collaborations</h2>';
     }
     out += list.length ? list.map(function (x) {
       var g = x.group_id && groupById(x.group_id);
@@ -355,9 +377,30 @@
     return out;
   };
 
+  views['how-it-works'] = function () {
+    setTitle('How Canopy works');
+    var S = snap.settings || {};
+    return '<h1>How Canopy works</h1>' +
+      '<p style="font-size:1.1rem">' + h(S.COALITION_ABOUT || 'Canopy is a coalition of people working toward a more sustainable DeKalb County, Illinois.') + '</p>' +
+      '<div class="grid">' +
+      '<div class="card"><h2 style="margin-top:0">Who it’s for</h2><p>' + h(S.CALL_AUDIENCE || '') + '</p></div>' +
+      '<div class="card"><h2 style="margin-top:0">What the call does</h2><p>' + h(S.CALL_PURPOSE || '') + '</p></div>' +
+      '<div class="card"><h2 style="margin-top:0">How each call runs</h2><p>' + h(S.CALL_FORMAT || '') + '</p></div>' +
+      '<div class="card"><h2 style="margin-top:0">Who keeps it running</h2><p>A small facilitation team' + (S.FACILITATION_TEAM_PUBLIC ? ' (' + h(S.FACILITATION_TEAM_PUBLIC) + ')' : '') + ' queues up each agenda and sends the reminder. It can rotate, and anyone can ask to join it.</p></div>' +
+      '</div>' +
+      '<h2>Your doorway into Canopy</h2><ol>' +
+      '<li><strong>Read the latest recap</strong> under <a href="#/meetings">Meetings &amp; notes</a>, so the call doesn’t have to repeat the background.</li>' +
+      '<li><strong>Check the retreat goals and action items</strong> on <a href="#/collaborate">Collaborations &amp; requests</a>. If one is yours, post an update there, with no account needed.</li>' +
+      '<li><strong>Bring something to the call:</strong> <a href="#/forms/topic">suggest an agenda topic</a>, an ask, or an announcement. The facilitation team shapes each agenda from these suggestions; it isn’t one person’s call.</li>' +
+      '<li><strong>Do the work in a working group.</strong> Planning happens in <a href="#/rooms">working-group rooms</a> that anyone can open any time, and groups report back on the call.</li>' +
+      '<li><strong>Can’t make it?</strong> <a href="#/forms/update">Send a written update</a>. Every call has a reminder email a few days before, with the agenda.</li>' +
+      '<li><strong>Add events</strong> to the <a href="calendar/">community calendar</a>.</li></ol>' +
+      '<h2>Joining and stepping back</h2><p>There are no dues, bylaws or membership forms. Come when it’s useful, carry what you learn back to your organization, and step back any time. To be listed in the directory, <a href="#/forms/listing">add yourself</a>; to be removed, <a href="#/forms/correction">just ask</a>.</p>';
+  };
+
   views.about = function () {
     setTitle('About');
-    return '<h1>About Canopy</h1><p>Canopy helps people working toward a more sustainable DeKalb County, Illinois know what others are doing, share resources, spot gaps and overlaps, and collaborate where useful. Sustainability, climate adaptation and community resilience are the organizing lens; organizations outside the environmental sector are welcome where their work connects.</p>' +
+    return '<h1>About Canopy</h1>' + (snap.settings.COALITION_ABOUT ? '<p>' + h(snap.settings.COALITION_ABOUT) + '</p><p><a href="#/how-it-works">How Canopy works</a></p>' : '') + '<p>Canopy helps people working toward a more sustainable DeKalb County, Illinois know what others are doing, share resources, spot gaps and overlaps, and collaborate where useful. Sustainability, climate adaptation and community resilience are the organizing lens; organizations outside the environmental sector are welcome where their work connects.</p>' +
       '<h2>How this site works</h2><ul><li>Everything you submit is reviewed by a coalition steward before it is published.</li><li>Your private email is never published. Contact details appear only when you ask for them to be shown.</li><li>Joining a working group does not subscribe you to anyone else’s mailing list.</li><li>Recaps are reviewed summaries; raw transcripts are not published.</li></ul>' +
       '<p>' + h(snap.settings.PLATFORM_NOTE) + '</p><p><a href="#/forms/correction">Ask for a correction or removal</a></p>';
   };
@@ -451,6 +494,20 @@
         { name: 'ask_offer', label: 'One ask or offer (optional)', type: 'textarea' },
         { name: 'link', label: 'Related link (optional)', type: 'url' },
         { name: 'consent_publish', label: 'You may publish this update in the public recap.', type: 'checkbox' }
+      ];
+    }
+  };
+  FORMS.topic = {
+    title: 'Suggest an agenda topic', type: 'topic', submitLabel: 'Send suggestion', intro: 'Bring something to the next call. The facilitation team shapes each agenda from these suggestions and will follow up.',
+    fields: function () {
+      return [
+        { name: 'kind', label: 'What kind of item is it?', type: 'radio', required: true, options: [['focus', 'A focus topic for strategy: where are we stuck, or what are we moving forward? (15–20 min)'], ['update', 'An update on a retreat goal or working group'], ['ask', 'An ask: help, connections or ideas'], ['announcement', 'A quick announcement or event (end of the call)']], value: 'focus' },
+        { name: 'title', label: 'Topic', type: 'text', required: true, hint: 'One line, e.g. “Data center proposal: what’s our offense?”' },
+        { name: 'details', label: 'Anything the group should know first? (optional)', type: 'textarea' },
+        { name: 'will_present', label: 'I can introduce this on the call.', type: 'checkbox' },
+        { name: 'name', label: 'Your name', type: 'text', required: true, autocomplete: 'name' },
+        { name: 'org_name', label: 'Organization (optional)', type: 'text' },
+        { name: 'email', label: 'Email', type: 'email', required: true, autocomplete: 'email', hint: 'Private. Only the facilitation team sees it.' }
       ];
     }
   };
@@ -718,7 +775,7 @@
       main.innerHTML = '<h1>Something went wrong</h1><p>Please reload the page.</p>';
       if (window.console) console.error(e);
     }
-    var navKey = { meetings: 'meetings', directory: 'directory', calendar: 'calendar', 'get-involved': 'get-involved', rooms: 'get-involved', collaborate: 'collaborate', home: 'home' }[name] || (name === 'forms' && r.path[1] === 'interest' ? 'get-involved' : '');
+    var navKey = { meetings: 'meetings', directory: 'directory', calendar: 'calendar', 'get-involved': 'get-involved', rooms: 'get-involved', collaborate: 'collaborate', home: 'home', 'how-it-works': 'how' }[name] || (name === 'forms' && r.path[1] === 'interest' ? 'get-involved' : '');
     document.querySelectorAll('[data-nav]').forEach(function (a) {
       if (a.getAttribute('data-nav') === navKey) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current');

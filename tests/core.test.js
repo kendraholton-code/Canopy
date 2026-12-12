@@ -563,3 +563,101 @@ test('northern Illinois counties, topics, optional source link, and filtered fee
   assert.doesNotMatch(repair, /Woodstock/);
   assert.match(all, /X-WR-CALNAME:DeKalb County\\, Illinois Community Sustainability Calendar/);
 });
+
+/* ---------------- 2027 call rhythm ---------------- */
+test('in-person meetings show a location and never a join link', () => {
+  const ctx = makeCtx();
+  const s = demo(ctx);
+  C.setSetting(s, 'MAIN_MEET_URL', 'https://meet.google.com/abc-defg-hij');
+  s.update('Meetings', 'mtg-2027-01-09', { format: 'in_person', location: 'DeKalb Public Library', end_time: '12:00', title: 'Canopy coalition kickoff (in person)' });
+  const m = C.buildPublicSnapshot(s, ctx).meetings.find((x) => x.id === 'mtg-2027-01-09');
+  assert.equal(m.format, 'in_person');
+  assert.equal(m.join_url, '');
+  assert.equal(m.location, 'DeKalb Public Library');
+  assert.match(C.buildPublicIcs(s, ctx, 'meetings'), /LOCATION:DeKalb Public Library/);
+  const online = C.buildPublicSnapshot(s, ctx).meetings.find((x) => x.id === 'mtg-2027-02-13');
+  assert.equal(online.format, 'online');
+  assert.equal(online.join_url, 'https://meet.google.com/abc-defg-hij');
+});
+
+test('anyone can suggest an agenda topic; the facilitation team is notified; approved topics go on deck', () => {
+  const ctx = makeCtx('2026-12-14T16:00:00Z');
+  const s = demo(ctx);
+  s.update('Roles', 'facilitation_team', { email: 'amy@example.org, ava@example.org;kendra@example.org' });
+  const r = C.handlePost(s, ctx, { action: 'submit', type: 'topic', kind: 'focus', title: 'Data center proposal: our offense', name: 'Lee', email: 'lee.topic@example.org', will_present: 'yes' }, null).body;
+  assert.equal(r.status, 'pending_review');
+  const t = s.get('Topics', r.reference);
+  assert.equal(t.meeting_id, 'mtg-2027-01-09');
+  assert.equal(t.presenter_display, 'Lee');
+  assert.deepEqual(notif(s, (n) => n.kind === 'topic_suggested').map((n) => n.to).sort(), ['amy@example.org', 'ava@example.org', 'kendra@example.org']);
+  assert.equal(C.buildPublicSnapshot(s, ctx).topics.length, 0, 'pending is private');
+  C.approve(s, ctx, 'amy', 'Topics', t.id);
+  const pub = C.buildPublicSnapshot(s, ctx).topics;
+  assert.equal(pub[0].title, 'Data center proposal: our offense');
+  assert.ok(!JSON.stringify(pub).includes('lee.topic@example.org'));
+  assert.equal(C.privacyAudit(s, ctx).ok, true);
+  assert.equal(C.handlePost(s, ctx, { action: 'submit', type: 'topic', kind: 'nope', title: 'x', name: 'y', email: 'y@example.org' }, null).body.ok, false);
+});
+
+test('pre-call rhythm: team heads-up 7 days out, coalition reminder drafted 4 days out, each once', () => {
+  const ctx = makeCtx('2027-01-30T15:00:00Z'); // Saturday Jan 30, two weeks before Feb 13
+  const s = demo(ctx);
+  s.update('Roles', 'facilitation_team', { email: 'amy@example.org, ava@example.org' });
+  C.setSetting(s, 'REMINDER_TO', 'coalition-list@example.org');
+  C.setSetting(s, 'SITE_URL', 'https://canopy.decarbondekalb.com');
+  // Jan 9 already passed in this clock, so Feb 13 is next
+  const drafts = [], sends = [];
+  const adapter = { draft: (m) => drafts.push(m), send: (m) => sends.push(m) };
+  assert.deepEqual(C.runReminders(s, ctx, adapter), [], 'nothing 14 days out');
+  ctx.set('2027-02-06T15:00:00Z'); // 7 days before
+  const r1 = C.runReminders(s, ctx, adapter);
+  assert.deepEqual(r1.map((x) => x.type), ['headsup']);
+  assert.equal(notif(s, (n) => n.kind === 'agenda_headsup').length, 2);
+  assert.match(notif(s, (n) => n.kind === 'agenda_headsup')[0].body, /Auto-drafted agenda/);
+  assert.deepEqual(C.runReminders(s, ctx, adapter), [], 'heads-up only once');
+  ctx.set('2027-02-09T15:00:00Z'); // Tuesday, 4 days before
+  const r2 = C.runReminders(s, ctx, adapter);
+  assert.deepEqual(r2.map((x) => x.how), ['draft']);
+  assert.equal(sends.length, 0, 'draft mode never sends');
+  assert.deepEqual(drafts[0].to, ['coalition-list@example.org']);
+  assert.match(drafts[0].subject, /^Canopy this Saturday: Feb 13, 10 a\.m\./);
+  assert.match(drafts[0].body, /Proposed agenda:[\s\S]*Retreat goals check-in/);
+  assert.match(drafts[0].body, /https:\/\/canopy\.decarbondekalb\.com\/#\/forms\/topic/);
+  assert.match(drafts[0].body, /Join on Google Meet/);
+  assert.equal(C.runReminders(s, ctx, adapter).length, 0, 'reminder only once');
+  assert.match(s.get('Meetings', 'mtg-2027-02-13').reminder_sent_at, /draft saved/);
+});
+
+test('reminder uses the written agenda, lists open action items, and only sends when allowed', () => {
+  const ctx = makeCtx('2027-02-09T15:00:00Z');
+  const s = demo(ctx);
+  C.setSetting(s, 'REMINDER_MODE', 'send');
+  C.setSetting(s, 'REMINDER_TO', 'coalition-list@example.org');
+  s.update('Meetings', 'mtg-2027-02-13', { agenda: '1. Roll call\n2. Focus: transit' });
+  const sends = [], drafts = [];
+  const adapter = { draft: (m) => drafts.push(m), send: (m) => sends.push(m) };
+  C.runReminders(s, ctx, adapter);
+  assert.equal(sends.length, 0, 'LIVE_SENDING off → drafted instead');
+  assert.equal(drafts.length, 1);
+  assert.match(drafts[0].body, /Agenda:\n1\. Roll call/);
+  assert.match(drafts[0].body, /Create a repair-fair shared sheet \(owner: Ava \(offered\); open\)/);
+  s.update('Meetings', 'mtg-2027-02-13', { reminder_sent_at: '' });
+  C.setSetting(s, 'LIVE_SENDING', 'yes');
+  C.setSetting(s, 'REMINDER_INCLUDE_SUBSCRIBERS', 'yes');
+  s.update('People', 'per-demo-1', { updates_consent: 'yes' });
+  C.runReminders(s, ctx, adapter);
+  assert.equal(sends.length, 1);
+  assert.deepEqual(sends[0].bcc, ['sam.private@example.org']);
+  C.setSetting(s, 'REMINDER_MODE', 'off');
+  s.update('Meetings', 'mtg-2027-02-13', { reminder_sent_at: '' });
+  assert.equal(C.runReminders(s, ctx, adapter).filter((x) => x.type === 'reminder').length, 0);
+});
+
+test('no facilitation team listed: heads-up is recorded honestly, nobody is emailed', () => {
+  const ctx = makeCtx('2027-02-06T15:00:00Z');
+  const s = demo(ctx);
+  s.update('Roles', 'facilitator', { email: '' });
+  C.runReminders(s, ctx, { draft() {}, send() {} });
+  assert.match(s.get('Meetings', 'mtg-2027-02-13').headsup_sent_at, /no facilitation team listed/);
+  assert.equal(notif(s, (n) => n.kind === 'agenda_headsup').length, 0);
+});

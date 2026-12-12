@@ -15,6 +15,11 @@ const BASE = `http://localhost:${PORT}/`;
 const SHOTS = process.env.CANOPY_SHOTS || '';
 let server, browser;
 
+async function nextMeetingId() {
+  const snap = await (await fetch(BASE + 'api?action=public')).json();
+  return snap.meetings.filter((m) => !m.cancelled && new Date(m.end_iso) > new Date())[0].id;
+}
+
 async function steward(op, args) {
   const r = await fetch(BASE + 'dev/steward', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op, args }) });
   return r.json();
@@ -181,7 +186,9 @@ test('stable room and join routes: honest when unset, forward when configured', 
   await page.goto(BASE + 'join/');
   await page.waitForURL('https://meet.google.com/xyz-abcd-efg');
   await page.goto(BASE);
-  await page.getByRole('link', { name: /Join the Sat, Dec 12 call on Google Meet/ }).waitFor();
+  const nextId = await nextMeetingId();
+  const label = require('../core').time.formatShortDate(nextId.replace('mtg-', ''));
+  await page.getByRole('link', { name: new RegExp('Join the ' + label + ' call on Google Meet') }).waitFor();
   await steward('setting', { key: 'MAIN_MEET_URL', value: '' });
   await steward('patch', { table: 'Groups', id: 'grp-01', patch: { meet_url: '' } });
   await context.close();
@@ -305,6 +312,38 @@ test('community calendar: anyone submits (no source link needed); trusted link p
   assert.equal(await page.locator('.ev-title', { hasText: 'E2E Electronics Drive' }).count(), 0, 'unreviewed stays private');
   const html = await page.content();
   assert.ok(!html.includes('lee.private@example.org'));
+  await context.close();
+});
+
+test('2027 format: How Canopy works page, agenda-topic form, in-person gathering display', async () => {
+  const { context, page } = await phone();
+  const nid = await nextMeetingId();
+  await steward('patch', { table: 'Meetings', id: nid, patch: { format: 'in_person', location: 'DeKalb Public Library', title: 'Canopy coalition kickoff (in person)', end_time: '12:00' } });
+  await page.goto(BASE);
+  await page.reload();
+  await page.getByRole('heading', { name: 'Next Canopy gathering' }).waitFor();
+  assert.ok(await page.getByText('In person: DeKalb Public Library').isVisible());
+  assert.equal(await page.getByRole('link', { name: /on Google Meet/ }).count(), 0);
+  await page.getByRole('link', { name: 'How Canopy works' }).first().click();
+  await page.getByRole('heading', { name: 'How Canopy works' }).waitFor();
+  assert.ok(await page.getByText(/Canopy is a coalition, and it is people first/).isVisible());
+  assert.ok(await page.getByRole('heading', { name: 'Your doorway into Canopy' }).isVisible());
+  await noHorizontalScroll(page);
+  await page.goto(BASE + '#/forms/topic');
+  await page.locator('#f-title').fill('E2E: transit offense');
+  await page.locator('#f-name').fill('Robin');
+  await page.locator('#f-email').fill('robin.topic.private@example.org');
+  await page.getByRole('button', { name: 'Send suggestion' }).click();
+  await page.locator('#form-result').getByText(/facilitation team/).waitFor();
+  const t = (await steward('list')).tables.Topics.find((x) => x.title === 'E2E: transit offense');
+  await steward('status', { table: 'Topics', id: t.id, status: 'approved' });
+  await page.goto(BASE);
+  await page.reload();
+  await page.getByRole('heading', { name: 'On deck' }).waitFor();
+  assert.ok(await page.getByText('E2E: transit offense').isVisible());
+  assert.ok(!(await page.content()).includes('robin.topic.private@example.org'));
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'home-2027-phone.png'), fullPage: true });
+  await steward('patch', { table: 'Meetings', id: nid, patch: { format: '', location: '', title: 'Canopy monthly call', end_time: '11:00' } });
   await context.close();
 });
 

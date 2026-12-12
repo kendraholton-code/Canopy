@@ -94,7 +94,7 @@ test('triggers install idempotently', () => {
   env.g.canopySetup();
   env.g.canopyInstallTriggers();
   env.g.canopyInstallTriggers();
-  assert.equal(env.triggers.length, 3);
+  assert.equal(env.triggers.length, 4);
 });
 
 test('broken requests return a safe message, never a stack trace', () => {
@@ -103,4 +103,17 @@ test('broken requests return a safe message, never a stack trace', () => {
   const r = JSON.parse(env.g.doPost({ postData: { contents: '{not json' } }).text);
   assert.equal(r.ok, false);
   assert.equal(r.message, 'Invalid request.');
+});
+
+test('pre-call email can be drafted by hand from the menu (Gmail draft, nothing sent)', () => {
+  const env = makeEnv();
+  env.g.canopySetup();
+  env.g.canopyLoadDemo();
+  const store = new env.g.SheetStore();
+  env.g.Canopy.setSetting(store, 'REMINDER_TO', 'coalition-list@example.org');
+  env.g.canopyMenuDraftReminder();
+  assert.equal(env.drafts.length, 1);
+  assert.equal(env.drafts[0].to, 'coalition-list@example.org');
+  assert.match(env.drafts[0].body, /agenda/i);
+  assert.equal(env.sent.length, 0);
 });

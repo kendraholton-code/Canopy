@@ -19,7 +19,7 @@
     Roles: { key: 'role', columns: ['role', 'label', 'person_name', 'email', 'backup_email', 'notes'] },
     Meetings: {
       prefix: 'mtg',
-      columns: ['id', 'date', 'start_time', 'end_time', 'title', 'checkpoint', 'agenda', 'meet_url', 'decision_needed', 'cancelled_reason'].concat(EDITORIAL)
+      columns: ['id', 'date', 'start_time', 'end_time', 'title', 'checkpoint', 'agenda', 'meet_url', 'decision_needed', 'cancelled_reason', 'format', 'location', 'headsup_sent_at', 'reminder_sent_at'].concat(EDITORIAL)
     },
     Recaps: { prefix: 'rcp', columns: ['id', 'meeting_id', 'title', 'summary', 'decisions', 'next_steps'].concat(EDITORIAL) },
     ActionItems: {
@@ -81,6 +81,10 @@
       columns: ['id', 'received_at', 'record_ref', 'description', 'proposed_changes', 'requester_name', 'requester_email', 'state', 'resolved_by', 'resolved_at', 'steward_note']
     },
     ChangeSets: { prefix: 'chg', columns: ['id', 'created_at', 'title', 'json', 'state', 'preview', 'applied_by', 'applied_at', 'result'] },
+    Topics: {
+      prefix: 'top',
+      columns: ['id', 'meeting_id', 'kind', 'title', 'details', 'presenter_display', 'suggested_by', 'suggested_by_email', 'org_display', 'minutes'].concat(EDITORIAL)
+    },
     Sources: {
       prefix: 'src',
       columns: ['id', 'name', 'feed_url', 'homepage_url', 'organization_id', 'auto_publish', 'default_category', 'default_county', 'default_city', 'active', 'last_fetched_at', 'last_result', 'notes']
@@ -93,10 +97,10 @@
   S.order = Object.keys(S.tables);
 
   /** Tables a steward edits that carry editorial status. */
-  S.editorial = ['Meetings', 'Recaps', 'ActionItems', 'Organizations', 'People', 'Affiliations', 'Events', 'Groups', 'Requests', 'Updates'];
+  S.editorial = ['Meetings', 'Recaps', 'ActionItems', 'Organizations', 'People', 'Affiliations', 'Events', 'Groups', 'Requests', 'Updates', 'Topics'];
 
   /** Tables a change set (e.g. from the monthly Claude workflow) may touch. */
-  S.changeSetTables = ['Meetings', 'Recaps', 'ActionItems', 'Organizations', 'Affiliations', 'Events', 'Groups', 'Requests', 'Updates', 'Verification'];
+  S.changeSetTables = ['Meetings', 'Recaps', 'ActionItems', 'Organizations', 'Affiliations', 'Events', 'Groups', 'Requests', 'Updates', 'Topics', 'Verification'];
 
   /** Fields a submitter may propose changing through a correction. */
   S.correctable = {
@@ -106,6 +110,7 @@
     Requests: ['title', 'description', 'next_step', 'contact_public'],
     Groups: ['purpose', 'current_needs', 'time_expectation', 'next_gathering', 'public_contact'],
     Recaps: ['summary', 'decisions', 'next_steps'],
+    Topics: ['title', 'details'],
     ActionItems: ['description', 'owner_display', 'due_date', 'progress', 'next_step']
   };
 
@@ -126,6 +131,7 @@
     ['directory_steward', 'Reviews organization and people listings'],
     ['facilitator', 'Receives monthly updates and prepares the agenda'],
     ['facilitator_backup', 'Backup facilitator'],
+    ['facilitation_team', 'Facilitation team: gets the agenda heads-up before each call (several emails allowed, separated by commas)'],
     ['communications_steward', 'Corrections, recap distribution and reminders'],
     ['exceptions_steward', 'Receives failed-delivery and unassigned-item alerts'],
     ['technical_support', 'Bounded setup and exceptional troubleshooting']

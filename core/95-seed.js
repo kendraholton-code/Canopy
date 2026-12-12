@@ -31,6 +31,17 @@
     ['CAL_NOTICE', '', 'Optional banner on the calendar page.'],
     ['CAL_CONTACT_EMAIL', 'canopy@decarbondekalb.com', 'Public email for calendar questions and problems (e.g. a shared DeCarbon inbox). Shown in the calendar footer.'],
     ['CALENDAR_URL', '', 'Public calendar address, e.g. https://canopy.decarbondekalb.com/calendar/ (defaults to SITE_URL + /calendar/).'],
+    ['CALL_PURPOSE', 'The second-Saturday call is where Canopy’s leaders coordinate and strategize: a quick roll call on the goals from the October retreat, one focus topic, working-group report-backs, and announcements at the end. The work itself happens in working groups, which report back.', 'Shown on the site: what the monthly call is for.'],
+    ['CALL_AUDIENCE', 'Leaders of organizations working toward a more sustainable DeKalb County, Illinois, and people stepping into leadership — including those who weren’t at the October retreat.', 'Shown on the site: who the call is for.'],
+    ['CALL_FORMAT', 'Welcome and roll call · Retreat goals check-in (where are we playing defense, where offense?) · One focus topic · Working groups · Announcements and events · Owners and next steps. An email with the agenda goes out a few days before each call.', 'Shown on the site: how each call runs.'],
+    ['COALITION_ABOUT', 'Canopy is a coalition, and it is people first. It grew out of the October 2026 DeKalb Sustainability Alliance policy retreat. It is organic but intentional: no dues, bylaws or officers, a small facilitation team that can rotate, and one simple shared tool so nobody drowns in admin. Members carry what they learn back to their own organizations.', 'Shown on the How Canopy works page.'],
+    ['FACILITATION_TEAM_PUBLIC', '', 'Optional: first names of the facilitation team, shown on the site and in reminder emails (e.g. "Amy, Ava, Kendra and Megan").'],
+    ['REMINDER_MODE', 'draft', 'draft = save the pre-call email as a Gmail draft for review (default); send = send automatically (needs LIVE_SENDING yes); off = nothing.'],
+    ['REMINDER_DAYS_BEFORE', '4', 'Days before each call to prepare the coalition reminder (4 = the Tuesday before a Saturday).'],
+    ['HEADSUP_DAYS_BEFORE', '7', 'Days before each call to send the facilitation team its agenda heads-up.'],
+    ['REMINDER_TO', '', 'Who the reminder goes to: one or more addresses separated by commas (for example a Google Group or the coalition list).'],
+    ['REMINDER_INCLUDE_SUBSCRIBERS', 'no', 'yes = also BCC everyone in People who opted in to Canopy updates.'],
+    ['AGENDA_TEMPLATE', '', 'Optional custom agenda template. Use {focus} and {announcements} as placeholders. Empty = the standard Canopy format.'],
     ['BACKUP_FOLDER_ID', '', 'Drive folder for weekly backups (created automatically on first backup).'],
     ['BACKUP_KEEP', '26', 'How many weekly backups to keep.']
   ];

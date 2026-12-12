@@ -502,6 +502,44 @@
     return { ok: true, status: 'received', reference: up.id, refs: ['Updates:' + up.id, 'People:' + person.id], message: 'Thanks! Your update was received for the next call' + (fac ? ' and sent to the facilitator.' : '. No facilitator is assigned yet; it will be reviewed when the agenda is prepared.') };
   };
 
+  C.TOPIC_KINDS = [['focus', 'Focus topic for strategy (15–20 min)'], ['update', 'Update on a retreat goal or working group'], ['ask', 'An ask: help, connections or ideas'], ['announcement', 'Quick announcement or event (end of call)']];
+
+  /** Anyone suggests something for the next call's agenda; the facilitation team queues it. */
+  handlers.topic = function (store, ctx, p, sub, settings) {
+    var errors = {};
+    var kinds = C.TOPIC_KINDS.map(function (k) { return k[0]; });
+    if (!U.str(p.title)) errors.title = 'What would you like to bring?';
+    if (kinds.indexOf(U.str(p.kind)) < 0) errors.kind = 'Choose what kind of item this is.';
+    if (!U.str(p.name)) errors.name = 'Your name is required.';
+    if (!U.isEmail(p.email)) errors.email = 'An email so the facilitators can follow up (kept private).';
+    if (Object.keys(errors).length) return fail(errors);
+    var meeting = C.nextMeeting(store, ctx);
+    var t = store.insert('Topics', {
+      id: U.makeId('top', ctx), meeting_id: meeting ? meeting.id : '', kind: U.str(p.kind), title: U.clip(p.title, 200), details: U.clip(p.details, 1500),
+      presenter_display: U.yes(p.will_present) ? U.clip(p.name, 120) : '', suggested_by: U.clip(p.name, 120), suggested_by_email: U.normEmail(p.email), org_display: U.clip(p.org_name, 160),
+      minutes: /^\d{1,2}$/.test(U.str(p.minutes)) ? U.str(p.minutes) : '', status: 'pending', visibility: 'public', verification: 'self_reported', source_ref: sub.id,
+      created_at: U.nowIso(ctx), updated_at: U.nowIso(ctx)
+    });
+    var team = C.roleEmails(store, 'facilitation_team');
+    if (!team.length && C.roleEmail(store, 'facilitator')) team = [C.roleEmail(store, 'facilitator')];
+    var when = meeting ? T.formatLongDate(meeting.date) : 'the next call';
+    team.forEach(function (to) {
+      C.queueNotification(store, ctx, {
+        kind: 'topic_suggested', to: to, subject: '[Canopy] Agenda suggestion for ' + when + ': ' + U.clip(t.title, 80), related: 'Topics:' + t.id, dedupe_key: 'topic:' + t.id + ':' + to,
+        body: 'Kind: ' + t.kind + '\nTitle: ' + t.title + (t.details ? '\nDetails: ' + t.details : '') + '\nFrom: ' + t.suggested_by + (t.org_display ? ' (' + t.org_display + ')' : '') + (t.presenter_display ? '\nThey can present it.' : '') +
+          '\n\nTo put it on deck: Canopy Admin → Topics tab → select the row → Canopy → Approve. Approved topics show on the site and in the pre-call email.'
+      });
+    });
+    C.queueNotification(store, ctx, {
+      kind: 'acknowledgement', to: p.email, subject: '[Canopy] Agenda suggestion received', related: 'Topics:' + t.id, dedupe_key: 'ack:' + t.id,
+      body: 'Thanks — your suggestion “' + t.title + '” was received for ' + when + '. The facilitation team shapes each agenda and will let you know if it fits this month or a later one.'
+    });
+    return {
+      ok: true, status: 'pending_review', reference: t.id, refs: ['Topics:' + t.id],
+      message: 'Thanks! Your suggestion was sent to the facilitation team for ' + when + '. They shape each agenda and will follow up' + (team.length ? '.' : ' once the team is listed in the system.')
+    };
+  };
+
   /** A collaborator proposes a progress update on a published action item (no Sheet access needed). */
   handlers.item_update = function (store, ctx, p, sub, settings) {
     var errors = {};

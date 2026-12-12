@@ -45,8 +45,8 @@
     });
     var calls = (snap.meetings || []).filter(function (m) { return !m.cancelled; }).map(function (m) {
       return {
-        kind: 'canopy', id: m.id, title: 'Canopy coalition monthly call', organizer: 'Canopy coalition', date: m.date, start_time: m.start_time, end_time: m.end_time,
-        start_iso: m.start_iso, end_iso: m.end_iso, is_online: true, online_url: m.join_url, county: 'Online', category: 'Learning & civic life', cost: 'Free',
+        kind: 'canopy', id: m.id, title: m.title && !/monthly call/i.test(m.title) ? 'Canopy: ' + m.title : 'Canopy coalition monthly call', organizer: 'Canopy coalition', date: m.date, start_time: m.start_time, end_time: m.end_time,
+        start_iso: m.start_iso, end_iso: m.end_iso, is_online: m.format !== 'in_person', online_url: m.join_url, venue: m.format !== 'online' ? (m.location || 'Location to be confirmed') : '', city: '', county: m.format === 'in_person' ? 'DeKalb' : 'Online', canopy_format: m.format, category: 'Learning & civic life', cost: 'Free',
         relevance: 'Open monthly coordination call for people working toward a more sustainable DeKalb County: updates, upcoming dates, asks and offers.',
         source_url: (snap.settings.SITE_URL ? snap.settings.SITE_URL.replace(/\/$/, '') + '/#/meetings/' + m.id : '../index.html#/meetings/' + m.id)
       };
@@ -72,7 +72,7 @@
     return e.start_time ? T.formatTime(e.start_time) + (e.end_time ? '–' + T.formatTime(e.end_time) : '') : 'All day';
   }
   function place(e) {
-    if (e.kind === 'canopy') return 'Online (Google Meet)';
+    if (e.kind === 'canopy') return e.canopy_format === 'in_person' ? 'In person · ' + e.venue : e.canopy_format === 'hybrid' ? e.venue + ' and Google Meet' : 'Online (Google Meet)';
     var p = [e.venue, e.city].filter(Boolean).join(', ');
     if (e.county && e.county !== 'Online' && e.county !== 'Regional / multiple') p += (p ? ' · ' : '') + e.county + ' County, IL';
     if (e.is_online) p += (p ? ' · ' : '') + 'Online';
