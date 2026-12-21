@@ -20,8 +20,12 @@
     contact_publish: 'Publish the public contact I provided (never my private email unless I typed it there).'
   };
 
-  var COUNTIES = ['DeKalb', 'Kane', 'Kendall', 'LaSalle', 'Lee', 'Ogle', 'Boone', 'Winnebago', 'Online', 'Regional / multiple'];
+  // DeKalb first, then northern Illinois counties (alphabetical), then online/regional.
+  var COUNTIES = ['DeKalb', 'Boone', 'Bureau', 'Carroll', 'Cook', 'DuPage', 'Grundy', 'Henry', 'Jo Daviess', 'Kane', 'Kankakee', 'Kendall', 'Lake', 'LaSalle', 'Lee',
+    'Livingston', 'Marshall', 'McHenry', 'Ogle', 'Putnam', 'Stephenson', 'Whiteside', 'Will', 'Winnebago', 'Online', 'Regional / multiple'];
   C.COUNTIES = COUNTIES;
+  C.CATEGORIES = ['Energy & climate', 'Food & gardening', 'Native plants & nature', 'Repair & reuse', 'Waste & recycling', 'Water', 'Transportation',
+    'Learning & civic life', 'Volunteering & cleanups', 'Family & youth', 'Arts & community', 'Other'];
 
   function fail(errors, message) {
     return { ok: false, code: 'validation', errors: errors, message: message || 'Please check the highlighted fields.' };
@@ -313,6 +317,7 @@
     if (U.str(p.venue) && !U.str(p.city)) errors.city = 'Which city or town?';
     if (COUNTIES.indexOf(U.str(p.county)) < 0) errors.county = 'Choose a county (or Online).';
     if (!U.str(p.relevance)) errors.relevance = 'One sentence on how it connects to sustainability or resilience.';
+    if (p.category && C.CATEGORIES.indexOf(U.str(p.category)) < 0) errors.category = 'Choose a topic from the list.';
     if (p.source_url && !U.isHttpUrl(p.source_url)) errors.source_url = 'Links must start with https://';
     if (p.registration_url && !U.isHttpUrl(p.registration_url)) errors.registration_url = 'Links must start with https://';
     if (!U.str(p.submitter_name)) errors.submitter_name = 'Your name is required.';
@@ -330,6 +335,9 @@
     })[0];
     var token = U.newToken(ctx);
     var org = C.findOrgByName(store, p.organizer);
+    var publisher = C.findPublisher(store, p.publisher_key);
+    var keyRejected = !!U.str(p.publisher_key) && !publisher;
+    var trusted = !!publisher && !dup;
     var ev = store.insert('Events', {
       id: U.makeId('evt', ctx),
       title: U.clip(p.title, 160),
@@ -352,16 +360,26 @@
       submitter_email: U.normEmail(p.submitter_email),
       manage_token_hash: U.tokenHash(token),
       duplicate_of: dup ? dup.id : '',
-      status: 'pending',
+      category: C.CATEGORIES.indexOf(U.str(p.category)) >= 0 ? U.str(p.category) : 'Other',
+      published_via: trusted ? 'trusted publisher' : 'review',
+      status: trusted ? 'approved' : 'pending',
+      approved_by: trusted ? 'trusted publisher: ' + publisher.display_name : '',
+      approved_at: trusted ? U.nowIso(ctx) : '',
       visibility: 'public',
-      verification: 'self_reported',
+      verification: trusted ? 'verified' : 'self_reported',
       source_ref: sub.id,
       created_at: U.nowIso(ctx),
       updated_at: U.nowIso(ctx)
     });
+    if (trusted) C.audit(store, ctx, 'trusted publisher: ' + publisher.display_name, 'status:→approved', 'Events', ev.id, 'published directly');
     var manage = siteLink(settings, 'manage?t=' + token);
     var steward = C.roleEmail(store, 'events_steward');
-    if (steward) {
+    if (steward && trusted) {
+      C.queueNotification(store, ctx, {
+        kind: 'event_published', to: steward, subject: '[Calendar] Published by a trusted publisher: ' + ev.title, related: 'Events:' + ev.id, dedupe_key: 'review:' + ev.id,
+        body: publisher.display_name + ' published this event directly (trusted publisher).\n\n' + ev.title + '\n' + T.formatLongDate(ev.date) + ' ' + T.formatTime(ev.start_time) + '\nSource: ' + (ev.source_url || 'none given') + '\n\nNo action needed. To take it down: Events tab → select the row → Canopy → Unpublish.'
+      });
+    } else if (steward) {
       C.queueNotification(store, ctx, {
         kind: 'event_review', to: steward, subject: '[Canopy] Event to review: ' + ev.title, related: 'Events:' + ev.id, dedupe_key: 'review:' + ev.id,
         body: 'A community-calendar event is waiting for review' + (dup ? ' (possible duplicate of ' + dup.id + ')' : '') + '.\n\n' + ev.title + '\n' + T.formatLongDate(ev.date) + ' ' + T.formatTime(ev.start_time) + '\nOrganizer: ' + ev.organizer + '\nRelevance: ' + ev.relevance + '\nSource: ' + (ev.source_url || 'none given') + '\n\nApprove it in the Canopy Admin sheet → Events tab (select the row → Canopy menu → Approve).'
@@ -369,13 +387,16 @@
     }
     C.queueNotification(store, ctx, {
       kind: 'acknowledgement', to: p.submitter_email, subject: '[Canopy] Event received: ' + ev.title, related: 'Events:' + ev.id, dedupe_key: 'ack:' + ev.id,
-      body: 'Thanks — your event “' + ev.title + '” was received and is waiting for a steward to review it. It is not on the public calendar yet.\n\n' +
+      body: (trusted ? 'Thanks — your event “' + ev.title + '” is published on the calendar now.\n\n' : 'Thanks — your event “' + ev.title + '” was received and is waiting for a steward to review it. It is not on the public calendar yet.\n\n') +
         (steward ? '' : 'Note: no calendar steward is assigned yet, so review may take until the next monthly call.\n\n') +
         'To correct or cancel this event later, use this private link: ' + manage
     });
+    if (trusted) {
+      return { ok: true, status: 'published', reference: ev.id, refs: ['Events:' + ev.id], message: 'Published! Your event is on the calendar now. We emailed you a private link to correct or cancel it.' };
+    }
     return {
       ok: true, status: 'pending_review', reference: ev.id, refs: ['Events:' + ev.id],
-      message: 'Thanks! Your event was received and is pending review — it is not public yet.' + (steward ? ' A calendar steward has been notified.' : ' No calendar steward is assigned yet, so review may wait until the next monthly call.') + ' We emailed you a private link to correct or cancel it.'
+      message: (keyRejected ? 'Your publishing link wasn’t recognized, so this event will be reviewed first. ' : dup && publisher ? 'An event with this title and date already exists, so a steward will check it first. ' : '') + 'Thanks! Your event was received and is pending review — it is not public yet.' + (steward ? ' A calendar steward has been notified.' : ' No calendar steward is assigned yet, so review may wait until the next monthly call.') + ' We emailed you a private link to correct or cancel it.'
     };
   };
 
@@ -479,6 +500,44 @@
       body: 'Thanks — your update was received for the ' + (meeting ? T.formatLongDate(meeting.date) : 'next') + ' call. ' + (U.yes(p.consent_publish) ? 'It may appear in the public recap after review.' : 'You asked us not to publish it; it will be shared with the facilitator only.')
     });
     return { ok: true, status: 'received', reference: up.id, refs: ['Updates:' + up.id, 'People:' + person.id], message: 'Thanks! Your update was received for the next call' + (fac ? ' and sent to the facilitator.' : '. No facilitator is assigned yet; it will be reviewed when the agenda is prepared.') };
+  };
+
+  C.TOPIC_KINDS = [['focus', 'Focus topic for strategy (15–20 min)'], ['update', 'Update on a retreat goal or working group'], ['ask', 'An ask: help, connections or ideas'], ['announcement', 'Quick announcement or event (end of call)']];
+
+  /** Anyone suggests something for the next call's agenda; the facilitation team queues it. */
+  handlers.topic = function (store, ctx, p, sub, settings) {
+    var errors = {};
+    var kinds = C.TOPIC_KINDS.map(function (k) { return k[0]; });
+    if (!U.str(p.title)) errors.title = 'What would you like to bring?';
+    if (kinds.indexOf(U.str(p.kind)) < 0) errors.kind = 'Choose what kind of item this is.';
+    if (!U.str(p.name)) errors.name = 'Your name is required.';
+    if (!U.isEmail(p.email)) errors.email = 'An email so the facilitators can follow up (kept private).';
+    if (Object.keys(errors).length) return fail(errors);
+    var meeting = C.nextMeeting(store, ctx);
+    var t = store.insert('Topics', {
+      id: U.makeId('top', ctx), meeting_id: meeting ? meeting.id : '', kind: U.str(p.kind), title: U.clip(p.title, 200), details: U.clip(p.details, 1500),
+      presenter_display: U.yes(p.will_present) ? U.clip(p.name, 120) : '', suggested_by: U.clip(p.name, 120), suggested_by_email: U.normEmail(p.email), org_display: U.clip(p.org_name, 160),
+      minutes: /^\d{1,2}$/.test(U.str(p.minutes)) ? U.str(p.minutes) : '', status: 'pending', visibility: 'public', verification: 'self_reported', source_ref: sub.id,
+      created_at: U.nowIso(ctx), updated_at: U.nowIso(ctx)
+    });
+    var team = C.roleEmails(store, 'facilitation_team');
+    if (!team.length && C.roleEmail(store, 'facilitator')) team = [C.roleEmail(store, 'facilitator')];
+    var when = meeting ? T.formatLongDate(meeting.date) : 'the next call';
+    team.forEach(function (to) {
+      C.queueNotification(store, ctx, {
+        kind: 'topic_suggested', to: to, subject: '[Canopy] Agenda suggestion for ' + when + ': ' + U.clip(t.title, 80), related: 'Topics:' + t.id, dedupe_key: 'topic:' + t.id + ':' + to,
+        body: 'Kind: ' + t.kind + '\nTitle: ' + t.title + (t.details ? '\nDetails: ' + t.details : '') + '\nFrom: ' + t.suggested_by + (t.org_display ? ' (' + t.org_display + ')' : '') + (t.presenter_display ? '\nThey can present it.' : '') +
+          '\n\nTo put it on deck: Canopy Admin → Topics tab → select the row → Canopy → Approve. Approved topics show on the site and in the pre-call email.'
+      });
+    });
+    C.queueNotification(store, ctx, {
+      kind: 'acknowledgement', to: p.email, subject: '[Canopy] Agenda suggestion received', related: 'Topics:' + t.id, dedupe_key: 'ack:' + t.id,
+      body: 'Thanks — your suggestion “' + t.title + '” was received for ' + when + '. The facilitation team shapes each agenda and will let you know if it fits this month or a later one.'
+    });
+    return {
+      ok: true, status: 'pending_review', reference: t.id, refs: ['Topics:' + t.id],
+      message: 'Thanks! Your suggestion was sent to the facilitation team for ' + when + '. They shape each agenda and will follow up' + (team.length ? '.' : ' once the team is listed in the system.')
+    };
   };
 
   /** A collaborator proposes a progress update on a published action item (no Sheet access needed). */

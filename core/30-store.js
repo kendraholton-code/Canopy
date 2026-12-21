@@ -97,6 +97,13 @@
     return r && U.isEmail(r.email) ? U.normEmail(r.email) : '';
   };
 
+  /** All valid emails for a role; the email cell may hold several, separated by commas. */
+  C.roleEmails = function (store, role) {
+    var r = store.get('Roles', role);
+    if (!r) return [];
+    return U.str(r.email).split(/[,;\s]+/).filter(U.isEmail).map(U.normEmail);
+  };
+
   C.audit = function (store, ctx, actor, action, table, id, details) {
     store.insert('Audit', {
       at: U.nowIso(ctx),

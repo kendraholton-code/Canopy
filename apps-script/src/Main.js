@@ -129,6 +129,34 @@ function canopyProcessOutbox() {
   }
 }
 
+function canopyReminderAdapter_() {
+  return {
+    draft: function (m) {
+      GmailApp.createDraft(m.to.join(','), m.subject, m.body, { bcc: m.bcc.join(','), name: 'Canopy' });
+    },
+    send: function (m) {
+      var opts = { to: m.to.join(','), subject: m.subject, body: m.body, name: 'Canopy' };
+      if (m.bcc.length) opts.bcc = m.bcc.join(',');
+      var s = Canopy.settings(new SheetStore());
+      if (Canopy.util.isEmail(s.REPLY_TO)) opts.replyTo = s.REPLY_TO;
+      MailApp.sendEmail(opts);
+    }
+  };
+}
+
+/** Daily: agenda heads-up to the facilitation team, then the coalition reminder (draft or send). */
+function canopyDailyTasks() {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(25000)) return;
+  try {
+    var store = new SheetStore();
+    Canopy.runReminders(store, canopyCtx_(), canopyReminderAdapter_());
+    Canopy.processOutbox(store, canopyCtx_(), canopyMailer_(), {});
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function canopyWeeklyBackup() {
   canopyExportBackup_(false);
 }
@@ -203,11 +231,15 @@ function onOpen() {
     .addSeparator()
     .addItem('Apply selected correction', 'canopyMenuApplyCorrection')
     .addItem('Resolve selected membership request…', 'canopyMenuResolveMembership')
+    .addItem('Calendar: create publishing link for selected person', 'canopyMenuPublisherKey')
+    .addItem('Calendar: revoke publishing for selected person', 'canopyMenuRevokePublisher')
     .addSeparator()
     .addItem('Preview selected change set', 'canopyMenuPreviewChangeSet')
     .addItem('Apply selected change set', 'canopyMenuApplyChangeSet')
     .addSeparator()
     .addItem('Review queue (what needs a person)', 'canopyMenuReviewQueue')
+    .addItem('Preview next pre-call email', 'canopyMenuPreviewReminder')
+    .addItem('Prepare pre-call email now (draft)', 'canopyMenuDraftReminder')
     .addItem('Send queued notifications now', 'canopyMenuProcessOutbox')
     .addItem('Retry failed notifications', 'canopyMenuRetryFailed')
     .addItem('Refresh public site now', 'canopyMenuRefresh')
@@ -308,6 +340,23 @@ function canopyMenuResolveMembership() {
   }
 }
 
+function canopyMenuPublisherKey() {
+  var ui = SpreadsheetApp.getUi();
+  try {
+    var sel = canopySelected_();
+    if (sel.table !== 'People') throw new Error('Select a person in the People tab (add a row for them first if needed: display_name and private_email).');
+    var store = new SheetStore();
+    var res = Canopy.createPublisherKey(store, canopyCtx_(), canopyActor_(), sel.ids[0]);
+    Canopy.processOutbox(store, canopyCtx_(), canopyMailer_(), {});
+    ui.alert('Publishing link for ' + res.person + ' (copy it now — it is not stored and cannot be shown again):\n\n' + res.link + '\n\nIt was also emailed to them if live sending is on. Any previous link for this person no longer works.');
+  } catch (err) {
+    ui.alert('Not created: ' + err.message);
+  }
+}
+function canopyMenuRevokePublisher() {
+  canopyBulk_(Canopy.revokePublisher, 'Publishing revoked');
+}
+
 function canopyChangeSetSelected_() {
   var sel = canopySelected_();
   if (sel.table !== 'ChangeSets') throw new Error('Select a row in the ChangeSets tab.');
@@ -357,6 +406,23 @@ function canopyMenuReviewQueue() {
   sec('Next call missing a link', q.upcomingWithoutLink);
   SpreadsheetApp.getUi().alert(parts.join('\n\n'));
 }
+function canopyMenuPreviewReminder() {
+  var store = new SheetStore();
+  var m = Canopy.upcomingCall(store, canopyCtx_());
+  if (!m) return SpreadsheetApp.getUi().alert('No upcoming approved call.');
+  var msg = Canopy.buildReminder(store, canopyCtx_(), m);
+  SpreadsheetApp.getUi().alert('To: ' + (msg.to.join(', ') || '(REMINDER_TO is empty)') + (msg.bcc.length ? '\nBCC: ' + msg.bcc.length + ' subscribers' : '') + '\nSubject: ' + msg.subject + '\n\n' + msg.body.slice(0, 1700));
+}
+function canopyMenuDraftReminder() {
+  var ui = SpreadsheetApp.getUi();
+  var store = new SheetStore();
+  var m = Canopy.upcomingCall(store, canopyCtx_());
+  if (!m) return ui.alert('No upcoming approved call.');
+  canopyReminderAdapter_().draft(Canopy.buildReminder(store, canopyCtx_(), m));
+  store.update('Meetings', m.id, { reminder_sent_at: new Date().toISOString() + ' (draft saved by hand)' });
+  ui.alert('Saved as a draft in the Canopy account’s Gmail (Drafts). Review it there and press Send.');
+}
+
 function canopyMenuProcessOutbox() {
   var r = Canopy.processOutbox(new SheetStore(), canopyCtx_(), canopyMailer_(), {});
   SpreadsheetApp.getUi().alert('Notifications: ' + JSON.stringify(r));
@@ -431,10 +497,13 @@ var CANOPY_DROPDOWNS = {
   progress: ['open', 'in_progress', 'done', 'dropped', 'closed'],
   state: ['interested', 'acknowledged', 'active', 'waitlisted', 'declined', 'withdrawn', 'open', 'resolved', 'pending', 'previewed', 'applied', 'invalid', 'rejected'],
   directory_consent: ['yes', 'no'],
+  trusted_publisher: ['yes', 'no'],
+  category: Canopy.CATEGORIES,
   contact_publish_consent: ['yes', 'no'],
   updates_consent: ['yes', 'no'],
   publish_consent: ['yes', 'no'],
-  kind: ['offer', 'need', 'collaboration']
+  kind: ['offer', 'need', 'collaboration', 'focus', 'update', 'ask', 'announcement'],
+  format: ['online', 'in_person', 'hybrid']
 };
 
 function canopySetup() {
@@ -457,7 +526,7 @@ function canopySetup() {
     Object.keys(CANOPY_DROPDOWNS).forEach(function (col) {
       var c = header.indexOf(col);
       if (c < 0) return;
-      if (col === 'kind' && table !== 'Requests') return;
+      if (col === 'kind' && table !== 'Requests' && table !== 'Topics') return;
       var rule = SpreadsheetApp.newDataValidation().requireValueInList(CANOPY_DROPDOWNS[col], true).setAllowInvalid(true).build();
       sh.getRange(2, c + 1, Math.max(sh.getMaxRows() - 1, 1), 1).setDataValidation(rule);
     });
@@ -483,9 +552,10 @@ function canopyInstallTriggers() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   ScriptApp.newTrigger('canopyProcessOutbox').timeBased().everyMinutes(15).create();
   ScriptApp.newTrigger('canopyWeeklyBackup').timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(3).create();
+  ScriptApp.newTrigger('canopyDailyTasks').timeBased().everyDays(1).atHour(8).create();
   ScriptApp.newTrigger('canopyHandleEdit').forSpreadsheet(ss).onEdit().create();
   try {
-    SpreadsheetApp.getUi().alert('Triggers installed: notifications every 15 minutes, weekly backup (Monday 3 a.m.), edit stamping.');
+    SpreadsheetApp.getUi().alert('Triggers installed: notifications every 15 minutes, daily pre-call tasks (8 a.m.), weekly backup (Monday 3 a.m.), edit stamping.');
   } catch (e) {}
 }
 

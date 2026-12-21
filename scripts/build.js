@@ -37,7 +37,7 @@ function redirectPage(title, hashRoute, depth) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title} — Canopy</title><meta name="robots" content="noindex">
-<link rel="stylesheet" href="${up}css/site.css"></head>
+<link rel="icon" href="${up}img/canopy-trees.svg" type="image/svg+xml"><link rel="stylesheet" href="${up}css/site.css"></head>
 <body><main class="wrap redirect"><h1>${title}</h1><p id="msg">Finding the current link…</p>
 <p><a href="${up}index.html#/${hashRoute}">Go to the Canopy page for this room</a></p></main>
 <script src="${up}js/config.js"></script><script src="${up}js/canopy-core.js"></script><script src="${up}js/data.js"></script>

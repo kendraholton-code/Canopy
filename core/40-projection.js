@@ -28,13 +28,13 @@
     ActionItems: ['id', 'meeting_id', 'description', 'owner_display', 'due_date', 'progress', 'next_step', 'group_id'],
     Organizations: ['id', 'name', 'description', 'mission', 'website', 'public_email', 'locality', 'service_area', 'interests', 'offers', 'needs', 'logo_url', 'verification'],
     People: ['id', 'display_name', 'locality', 'interests'],
-    Events: ['id', 'title', 'organizer', 'organization_id', 'date', 'start_time', 'end_date', 'end_time', 'venue', 'city', 'county', 'online_url', 'source_url', 'registration_url', 'relevance', 'cost', 'accessibility'],
+    Events: ['id', 'title', 'organizer', 'organization_id', 'date', 'start_time', 'end_date', 'end_time', 'venue', 'city', 'county', 'online_url', 'source_url', 'registration_url', 'relevance', 'cost', 'accessibility', 'category', 'published_via'],
     Groups: ['id', 'slot', 'label', 'label_note', 'purpose', 'group_status', 'enrollment_mode', 'intake', 'convenor_display', 'public_contact', 'meet_url', 'notes_url', 'next_gathering', 'time_expectation', 'current_needs', 'room_convention'],
     Requests: ['id', 'kind', 'title', 'description', 'owner_display', 'group_id', 'organization_id', 'progress', 'next_step', 'contact_public'],
     Updates: ['id', 'meeting_id', 'display_name', 'org_display', 'update_text', 'upcoming_date', 'ask_offer', 'link']
   };
 
-  C.PUBLIC_SETTINGS = ['SITE_NAME', 'SITE_TAGLINE', 'ORG_FORM_URL', 'SITE_NOTICE', 'CORRECTIONS_EMAIL_PUBLIC', 'SUBMISSIONS_ENABLED', 'PLATFORM_NOTE'];
+  C.PUBLIC_SETTINGS = ['SITE_NAME', 'SITE_TAGLINE', 'ORG_FORM_URL', 'SITE_NOTICE', 'CORRECTIONS_EMAIL_PUBLIC', 'SUBMISSIONS_ENABLED', 'PLATFORM_NOTE', 'CAL_NAME', 'CAL_TAGLINE', 'CAL_OWNER_NOTE', 'CAL_NOTICE', 'CAL_CONTACT_EMAIL', 'SITE_URL', 'CALENDAR_URL', 'CALL_PURPOSE', 'CALL_AUDIENCE', 'CALL_FORMAT', 'COALITION_ABOUT', 'FACILITATION_TEAM_PUBLIC'];
 
   function isPublic(row, showDemo) {
     if (U.str(row.status) !== 'approved') return false;
@@ -100,10 +100,11 @@
         return (r.status === 'approved' || r.status === 'cancelled') && r.visibility !== 'restricted' && (!U.yes(r.demo) || showDemo);
       })
       .map(function (r) {
-        var o = demoFlag(r, pick(r, ['id', 'date', 'start_time', 'end_time', 'title', 'checkpoint', 'agenda']));
+        var o = demoFlag(r, pick(r, ['id', 'date', 'start_time', 'end_time', 'title', 'checkpoint', 'agenda', 'location']));
+        o.format = ['in_person', 'hybrid'].indexOf(U.str(r.format)) >= 0 ? U.str(r.format) : 'online';
         o.cancelled = r.status === 'cancelled';
         o.cancelled_reason = o.cancelled ? U.str(r.cancelled_reason) : '';
-        o.join_url = o.cancelled ? '' : U.safeUrl(r.meet_url) || mainUrl;
+        o.join_url = o.cancelled || o.format === 'in_person' ? '' : U.safeUrl(r.meet_url) || mainUrl;
         o.start_iso = T.localToIso(r.date, r.start_time);
         o.end_iso = T.localToIso(r.date, r.end_time);
         o.zone = T.zoneLabel(r.date, r.start_time);
@@ -161,6 +162,9 @@
         o.owner_display = o.owner_display || 'Not yet assigned';
         return o;
       }),
+      topics: rows('Topics').map(function (r) {
+        return demoFlag(r, pick(r, ['id', 'meeting_id', 'kind', 'title', 'details', 'presenter_display', 'org_display', 'minutes']));
+      }),
       updates: rows('Updates')
         .filter(function (r) {
           return U.yes(r.publish_consent);
@@ -178,7 +182,8 @@
   };
 
   /** Public iCalendar feed: approved, public Canopy meetings and community events only. */
-  C.buildPublicIcs = function (store, ctx, which) {
+  C.buildPublicIcs = function (store, ctx, which, filters) {
+    filters = filters || {};
     var snap = C.buildPublicSnapshot(store, ctx);
     var items = [];
     if (which !== 'events') {
@@ -189,7 +194,8 @@
           start: m.start_time,
           end: m.end_time,
           title: (m.cancelled ? 'CANCELLED: ' : '') + (m.title || 'Canopy monthly call'),
-          description: (m.join_url ? 'Join: ' + m.join_url + '\n' : 'Join link: coming soon\n') + (m.agenda || ''),
+          description: (m.format === 'in_person' ? 'In person' + (m.location ? ': ' + m.location : ' (location to be confirmed)') + '\n' : m.join_url ? 'Join: ' + m.join_url + '\n' : 'Join link: coming soon\n') + (m.agenda || ''),
+          location: m.format === 'in_person' ? m.location || 'Location to be confirmed' : m.format === 'hybrid' ? (m.location ? m.location + ' + Google Meet' : 'Google Meet') : 'Google Meet',
           url: m.join_url,
           cancelled: m.cancelled
         });
@@ -197,6 +203,8 @@
     }
     if (which !== 'meetings') {
       snap.events.forEach(function (e) {
+        if (filters.county && (filters.county === 'Online' ? !e.is_online : e.county !== filters.county)) return;
+        if (filters.category && e.category !== filters.category) return;
         items.push({
           uid: e.id,
           date: e.date,
@@ -210,7 +218,7 @@
         });
       });
     }
-    return T.buildIcs(items, 'Canopy — DeKalb County sustainability', snap.generated_at);
+    return T.buildIcs(items, U.str(snap.settings.CAL_NAME) || 'DeKalb County, Illinois Community Sustainability Calendar', snap.generated_at);
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
@@ -227,12 +235,13 @@
     (snapObj.people || []).forEach(function (p) { (U.str(p.public_contact).match(/[^\s<>()]+@[^\s<>()]+/g) || []).forEach(function (e) { allowed[e.toLowerCase()] = 1; }); });
     (snapObj.groups || []).forEach(function (g) { (U.str(g.public_contact).match(/[^\s<>()]+@[^\s<>()]+/g) || []).forEach(function (e) { allowed[e.toLowerCase()] = 1; }); });
     var secrets = [];
-    store.list('People').forEach(function (p) { secrets.push(p.private_email, p.email_norm, p.accessibility_notes); });
+    store.list('People').forEach(function (p) { secrets.push(p.private_email, p.email_norm, p.accessibility_notes, p.publisher_key_hash); });
     store.list('Events').forEach(function (e) { secrets.push(e.submitter_email, e.manage_token_hash); });
     store.list('Groups').forEach(function (g) { secrets.push(g.contact_email, g.backup_email); });
     store.list('Roles').forEach(function (r) { secrets.push(r.email, r.backup_email); });
     store.list('Memberships').forEach(function (m) { secrets.push(m.withdraw_token_hash, m.respond_token_hash, m.note); });
     store.list('Corrections').forEach(function (c) { secrets.push(c.requester_email); });
+    store.list('Topics').forEach(function (t) { secrets.push(t.suggested_by_email); });
     var leaks = [];
     secrets.forEach(function (s) {
       s = U.str(s);
